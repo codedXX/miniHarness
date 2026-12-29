@@ -37,7 +37,11 @@ for (const stream of [false, true]) { // 一次测试命令覆盖两种协议
       assert.equal('requiredTool' in req, false); // 内部参数不能混入协议
       if (req.messages.length === 2) { // 首次提问
         assert.deepEqual(req.tool_choice, { type: 'function', function: { name } }); // 明确指定工具名
-        assert.equal(req.tools[0].function.name, name); // 必须同时传入工具声明
+        const definition = req.tools[0]; // 检查模型实际收到的工具清单
+        assert.equal(definition.type, 'function'); // 声明为函数工具
+        assert.equal(definition.function.name, name); // 同时传入工具定义
+        assert.deepEqual(definition.function.parameters, { type: 'object', properties: {}, required: [] }); // 无参声明与原文一致
+        assert.equal('run' in definition.function, false); // 不把本地实现发送给模型
         if (!stream) return Response.json({ choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: [call] } }] }); // 普通响应
         const pieces = [ // 验证跨片参数拼接
           { tool_calls: [{ ...call, index: 0, function: { name, arguments: '{' } }] }, // 首片含调用编号
