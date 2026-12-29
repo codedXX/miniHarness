@@ -8,7 +8,7 @@ test('普通请求不发送本地信号和流式参数', async t => { // 用本�
     assert.deepEqual(JSON.parse(String(init.body)), { model: 'mock', messages: [], stream: false }); // 精确核对请求字段
     return Response.json({ choices: [{ message: { content: '收到' } }] }); // 模拟完整响应
   }); // 测试结束自动恢复网络函数
-  assert.equal(await chat({ messages: [], signal: new AbortController().signal }, cfg), '收到'); // 验证正文提取
+  assert.equal((await chat({ messages: [], signal: new AbortController().signal }, cfg)).content, '收到'); // 验证正文提取
 }); // 普通请求检查完成
 
 test('流式响应支持汉字拆分、心跳和用量尾片', async t => { // 每次仅送入一个字节

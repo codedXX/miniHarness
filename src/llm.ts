@@ -1,7 +1,10 @@
-export type Message = { role: 'system' | 'user' | 'assistant', content: string }; // 接口使用的消息格式
+export type Call = { id: string, type: 'function', function: { name: string, arguments: string } }; // 调用编号关联后续工具结果
+export type Definition = { name: string, description: string, parameters: Record<string, unknown> }; // 对模型公开的工具描述
+export type Message = { role: 'system' | 'user' | 'assistant' | 'tool', content: string | null, tool_calls?: Call[], tool_call_id?: string }; // 支持模型仅请求工具
+type Fragment = { index: number, id?: string, function?: Partial<Call['function']> }; // 增量片段按序号归并
 export type Config = { baseUrl: string, apiKey: string, model: string }; // 模型服务配置
-type Request = { messages: Message[], signal?: AbortSignal }; // 中断信号仅在本地使用
-type Chunk = { choices: { delta: { content?: string, reasoning_content?: string } }[], usage?: { total_tokens: number } }; // 末片可能只含用量
+type Request = { messages: Message[], tools?: { type: string, function: Definition }[], signal?: AbortSignal }; // 中断信号仅在本地使用
+type Chunk = { choices: { delta: { content?: string, tool_calls?: Fragment[] } }[], usage?: { total_tokens: number } }; // 末片可能只含用量
 
 export function config(): Config { // 从环境变量读取连接配置
   const { OPENAI_BASE_URL = 'https://api.openai.com/v1', OPENAI_API_KEY, OPENAI_MODEL } = process.env; // 默认使用兼容接口地址
@@ -20,10 +23,10 @@ async function request({ signal, ...wire }: Request, cfg: Config, stream: boolea
   return res; // 交给对应解析器
 } // 请求封装结束
 
-export async function chat(req: Request, cfg: Config): Promise<string> { // 一次性获取完整回复
+export async function chat(req: Request, cfg: Config): Promise<Message> { // 一次性获取完整回复
   const res = await request(req, cfg, false); // 禁用流式输出
   const data = await res.json() as { choices: { message: Message }[] }; // 声明普通响应的消息结构
-  return data.choices[0].message.content; // 只取首个候选答案
+  return data.choices[0].message; // 只取首个候选答案
 } // 非流式对话结束
 
 export async function* parseSse(body: ReadableStream<Uint8Array>) { // 按事件边界还原数据
@@ -49,3 +52,24 @@ export async function* streamChat(req: Request, cfg: Config): AsyncGenerator<Chu
   } // 缺少结束标记时不能保存残缺回答
   throw new Error('模型响应流意外中断'); // 将断流告知调用方
 } // 流式对话结束
+
+export async function reply(req: Request, cfg: Config, write: (text: string) => void): Promise<Message> { // 统一两种模式的消息结构
+  if (process.env.STREAM === '0') { // 直接使用完整消息
+    const message = await chat(req, cfg); // 获取正文或工具请求
+    if (message.content) write(message.content); // 正文可以为空
+    return { role: 'assistant', content: message.content, ...(message.tool_calls?.length && { tool_calls: message.tool_calls }) }; // 只保留对话字段
+  } // 流式响应需要手动拼接
+  const calls: Call[] = []; // 按调用序号收集参数
+  let content = ''; // 累积正文
+  for await (const chunk of streamChat(req, cfg)) { // 逐片读取
+    const delta = chunk.choices[0]?.delta; // 用量片可能没有增量
+    if (delta?.content) { content += delta.content; write(delta.content); } // 同步显示并保存正文
+    for (const part of delta?.tool_calls ?? []) { // 同一片可以含多个工具
+      const call = calls[part.index] ??= { id: '', type: 'function', function: { name: '', arguments: '' } }; // 首片初始化
+      if (part.id) call.id = part.id; // 编号通常只在第一片出现
+      call.function.name += part.function?.name ?? ''; // 拼接函数名
+      call.function.arguments += part.function?.arguments ?? ''; // 等所有片段到齐后再解析
+    } // 完成本片调用合并
+  } // 完整消息已就绪
+  return { role: 'assistant', content, ...(calls.length && { tool_calls: calls }) }; // 无调用时省略工具字段
+} // 响应归并结束
