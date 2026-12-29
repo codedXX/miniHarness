@@ -13,3 +13,7 @@
 ## 第 2 章 · 最小对话
 
 在根目录创建不入库的 `.env`，设置 `OPENAI_API_KEY`、`OPENAI_MODEL`，可选 `OPENAI_BASE_URL`（默认 `https://api.openai.com/v1`）。运行 `npm start -- "你好"`，按 Ctrl-C 取消。默认使用 SSE，设置 `STREAM=0` 可一次性返回。用 `npm test` 运行离线测试。
+
+## 第 3 章 · 多轮上下文与会话控制
+
+直接执行 `npm start` 进入多轮会话，输入 `/exit` 退出。请求中按 Ctrl-C 取消本轮，空闲时连续按两次退出。取消和失败的问答不会进入后续上下文。
