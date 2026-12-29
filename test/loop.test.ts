@@ -1,6 +1,7 @@
 import test from 'node:test'; // 验证循环的边界行为
 import assert from 'node:assert/strict'; // 检查并发与调用上限
 import { runTurn } from '../src/turn.ts'; // 通过完整一轮验证回滚
+import { testSession } from './helpers.ts'; // 创建隔离会话
 import { tools } from '../src/tools.ts'; // 替换等待工具以控制结束顺序
 
 test('工具并发启动，循环第五次请求后停止', async t => { // 避免使用依赖机器负载的耗时判断
@@ -20,7 +21,7 @@ test('工具并发启动，循环第五次请求后停止', async t => { // 避�
     return req.stream ? new Response(`data: ${JSON.stringify(data)}\n\ndata: [DONE]\n\n`) : Response.json(data); // 返回调用
   }); // 模型替身结束
   const cfg = { baseUrl: '', model: 'mock', apiKey: 'test' }; // 保持离线
-  await assert.rejects(runTurn([], '循环', { cfg, signal: new AbortController().signal, write: () => {} }), /上限/); // 不允许无限调用
+  await assert.rejects(runTurn(testSession(t), '循环', { cfg, signal: new AbortController().signal, write: () => {} }), /上限/); // 不允许无限调用
   assert.equal(requests, 5); // 限制模型请求次数
   assert.equal(started, 8); // 最后一轮不再触发工具副作用
 }); // 循环测试完成

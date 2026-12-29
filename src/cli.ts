@@ -1,10 +1,12 @@
 import { createInterface } from 'node:readline'; // 按行读取用户输入
-import { config, type Message } from './llm.ts'; // 引入接口配置和消息类型
+import { openSession } from './session.ts'; // 新建或恢复会话
+import { config } from './llm.ts'; // 引入接口配置和消息类型
 import { runTurn } from './turn.ts'; // 每次提交完整的一轮对话
 
 async function main() { // 支持单次提问和持续会话
   const cfg = config(); // 复用同一服务配置
-  const history: Message[] = [{ role: 'system', content: 'You are a helpful assistant.' }]; // 历史保留在循环外
+  const session = openSession(process.env.SESSION_ID); // 通过环境变量指定历史会话
+  console.error('[session]', session.id); // 保留供下次恢复
   const question = process.argv.slice(2).join(' ').trim(); // 有参数时只回答一次
   const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: '你 > ' }); // 建立终端输入通道
   let turn: AbortController | undefined; // 空闲时没有正在执行的请求
@@ -27,7 +29,7 @@ async function main() { // 支持单次提问和持续会话
       if (!input) { rl.prompt(); continue; } // 空行不发给模型
       turn = new AbortController(); // 每个问题可独立取消
       try { // 失败时保留已有历史
-        await runTurn(history, input, { cfg, signal: turn.signal, write: text => process.stdout.write(text), log: console.error }); // 输出当前回答
+        await runTurn(session, input, { cfg, signal: turn.signal, write: text => process.stdout.write(text), log: console.error }); // 输出当前回答
         console.log(); // 答案结束换行
       } catch (error) { // 区分单次退出与交互重试
         if (question) throw error; // 单次失败返回非零状态
