@@ -3,7 +3,7 @@ import { openSession } from './session.ts'; // 新建或恢复会话
 import { connectMcp, type Extensions } from './mcp.ts'; // 按本地配置启动扩展
 import { config, type Config } from './llm.ts'; // 引入接口配置与类型
 import { createAgentRegistry } from './subagent.ts'; // 建立含委派能力的工具表
-import { serialApproval } from './registry.ts'; // 在执行前串行询问用户
+import type { Approval } from './registry.ts'; // 在执行前串行询问用户
 import { serveStdio } from './stdio.ts'; // 切换到结构化通信模式
 import { repl } from './repl.ts'; // 逐行输入和会话控制
 import { runTurn } from './turn.ts'; // 每次提交完整的一轮对话
@@ -29,13 +29,13 @@ async function interactive(cfg: Config, extensions: Extensions) { // 启动终�
   const rl = createInterface({ input: process.stdin, output: process.stdout }); // 建立终端输入通道
   const closed = new AbortController(); // 终端关闭时不再等待用户输入
   rl.once('close', () => closed.abort()); // 处理输入流提前结束
-  const approve = serialApproval(async (call, signal) => { // 所有工具默认都需同意
+  const approve: Approval = async (call, signal) => { // 所有工具默认都需同意
     if (!process.stdin.isTTY || closed.signal.aborted) return false; // 非交互输入不能替用户批准
     const prompt = `允许执行 ${call.function.name}(${call.function.arguments})？[y/N] `; // 展示工具与完整参数
     const answer = await rl.question(prompt, { signal: AbortSignal.any([signal, closed.signal]) }); // 等待决定或取消
     return /^y(es)?$/i.test(answer.trim()); // 默认拒绝
-  }); // 审批通道就绪
-  const registry = createAgentRegistry(cfg, approve, extensions); // 启动时校验插件和工具
+  }; // 审批通道就绪
+  const registry = createAgentRegistry(cfg, approve, extensions, undefined, console.error); // 启动时校验插件和工具
   const ask = (input: string, signal: AbortSignal) => runTurn(session, input, { // 历史和工具在输入循环外创建
     cfg, registry, signal, requiredTool, instructions: extensions.instructions, // 复用当前会话环境
     onReasoning: text => process.stderr.write(text), // 服务附加输出只走标准错误

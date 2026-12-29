@@ -3,15 +3,20 @@ import assert from 'node:assert/strict'; // 检查并发与调用上限
 import { runTurn } from '../src/turn.ts'; // 通过完整一轮验证回滚
 import { readEvents, readMessages } from '../src/session.ts'; // 核对事件和会话历史
 import { cfg, modelResponse, testSession, registry } from './helpers.ts'; // 创建隔离会话
-import { createRegistry } from '../src/registry.ts'; // 使用可控的测试工具
+import { createRegistry } from '../src/plugins.ts'; // 使用可控的测试工具
 
-test('工具并发启动，循环第五次请求后停止', async t => { // 避免使用依赖机器负载的耗时判断
+test('工具并发启动，循环第五次请求后停止', { timeout: 3000 }, async t => { // 避免使用依赖机器负载的耗时判断
   const calls = ['a', 'b'].map((id, index) => ({ id, index, type: 'function', function: { name: 'sleep_ms', arguments: '{"ms":1}' } })); // 一次发出两个调用
   let requests = 0; // 统计模型调用次数
   let started = 0; // 统计真正执行的工具数
+  let pair = Promise.withResolvers<void>(); // 每轮用独立信号确认另一个调用已开始
   const run = async () => { // 两个工具共享并发计数
     const order = ++started; // 记录开始序号
-    await Promise.resolve(); // 让同轮另一个工具启动
+    if (order % 2 === 1) await pair.promise; // 第一项等待第二项实际进入执行阶段
+    else { // 第二项已单独通过审批
+      pair.resolve(); // 唤醒同轮第一项
+      pair = Promise.withResolvers<void>(); // 准备下一轮并发验证
+    } // 不依赖审批耗费的微任务次数
     return String(started - order); // 第一个工具应当看到另一个工具也已启动
   }; // 并发探针结束
   const tool = { name: 'sleep_ms', description: '并发探针', parameters: { type: 'object' }, run }; // 本测试独占工具

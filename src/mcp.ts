@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs'; // 读取本地服务配置
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'; // 由客户端负责握手与协议消息
 import { StdioClientTransport, type StdioServerParameters } from '@modelcontextprotocol/sdk/client/stdio.js'; // 子进程传输
-import type { Plugin, Tool } from './tools.ts'; // 复用本地注册接口
+import type { Plugin } from './plugins.ts'; // 外部工具也按插件注册
+import type { Tool } from './tools.ts'; // 复用本地注册接口
 
 type ServerConfig = StdioServerParameters & { toolCallTimeoutMs?: number }; // 可独立设置服务超时
 export type Extensions = { plugins: Plugin[], instructions: string }; // 两种入口共用的服务扩展

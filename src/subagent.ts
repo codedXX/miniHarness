@@ -1,11 +1,12 @@
 import type { Config } from './llm.ts'; // 子任务复用服务配置
 import type { Extensions } from './mcp.ts'; // 共享已连接的外部服务
-import { createRegistry, type Approval } from './registry.ts'; // 父子共用审批通道但隔离注册表
+import { createRegistry } from './plugins.ts'; // 使用容器装配主子工具
+import type { Approval } from './registry.ts'; // 父子共用审批通道但隔离注册表
 import { openSession } from './session.ts'; // 每次委派建立独立会话
 import { builtinPlugins, type Tool } from './tools.ts'; // 将委派表示为普通工具
 import { runTurn } from './turn.ts'; // 子任务复用完整工具循环
 
-export function createAgentRegistry(cfg: Config, approve: Approval, extensions?: Extensions, dir?: string) { // 为两种入口创建主工具表
+export function createAgentRegistry(cfg: Config, approve: Approval, extensions?: Extensions, dir?: string, log?: (text: string) => void) { // 为两种入口创建主工具表
   const plugins = [...builtinPlugins, ...(extensions?.plugins ?? [])]; // 父子都能使用的基础工具
   const subagent: Tool = { // 只有主智能体拥有委派权限
     name: 'subagent', // 供模型发起独立任务
@@ -27,5 +28,5 @@ export function createAgentRegistry(cfg: Config, approve: Approval, extensions?:
       }); // 最终文本作为一次工具结果返回
     }, // 子任务结束
   }; // 委派工具定义完成
-  return createRegistry([...plugins, { name: 'builtin.subagent', setup: ctx => ctx.registerTool(subagent) }], approve); // 只在主注册表增加委派
+  return createRegistry([...plugins, { name: 'builtin.subagent', setup: ctx => ctx.registerTool(subagent) }], approve, undefined, log); // 只在主注册表增加委派
 } // 主工具表构建完成

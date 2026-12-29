@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'; // 检查服务行为
 import { join, dirname } from 'node:path'; // 将配置限制在测试目录
 import { writeFileSync } from 'node:fs'; // 创建短超时测试配置
 import { connectMcp } from '../src/mcp.ts'; // 协议客户端
-import { createRegistry } from '../src/registry.ts'; // 验证与工具系统的集成
+import { createRegistry } from '../src/plugins.ts'; // 验证与工具系统的集成
 import { testSession } from './helpers.ts'; // 使用独立临时目录
 
 test('本地 MCP 可发现、调用、自报错误、超时并响应取消', { timeout: 15000 }, async t => { // 全程无需外部网络

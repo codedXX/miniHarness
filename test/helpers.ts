@@ -4,7 +4,7 @@ import { join } from 'node:path'; // 兼容不同平台
 import type { TestContext } from 'node:test'; // 注册测试清理回调
 import { openSession } from '../src/session.ts'; // 使用真实会话实现
 import { builtinPlugins } from '../src/tools.ts'; // 离线测试只运行内置工具
-import { createRegistry } from '../src/registry.ts'; // 使用真实参数校验
+import { createRegistry } from '../src/plugins.ts'; // 使用真实参数校验
 
 export function testSession(t: TestContext) { // 每个测试独占目录
   const dir = mkdtempSync(join(tmpdir(), 'mini-harness-')); // 分配唯一临时目录

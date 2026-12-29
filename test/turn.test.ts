@@ -1,6 +1,6 @@
 import test from 'node:test'; // 验证多轮会话
 import assert from 'node:assert/strict'; // 比对消息序列
-import { createRegistry } from '../src/registry.ts'; // 验证指定工具时仍经审批
+import { createRegistry } from '../src/plugins.ts'; // 验证指定工具时仍经审批
 import { builtinPlugins } from '../src/tools.ts'; // 使用真实的本地时钟
 import { runTurn } from '../src/turn.ts'; // 引入单轮执行逻辑
 import { readMessages } from '../src/session.ts'; // 核对磁盘重建消息
