@@ -7,6 +7,7 @@ export type Options = { // 单次任务的模型与运行环境
   cfg: Config, registry: Registry, signal: AbortSignal, // 必需的连接、工具与取消信号
   system?: string, instructions?: string, // 角色提示和外部服务说明
   requiredTool?: string, // 仅首轮要求模型请求指定工具
+  onReasoning?: (text: string) => void, // 仅交互入口显示服务返回的附加字段
   write: (text: string) => void, log?: (text: string) => void, // 正文和调试输出分离
 }; // 轮次配置结束
 
@@ -42,7 +43,7 @@ async function runAgentLoop(session: Session, options: Options, maxRounds = 5) {
       answer = await reply({ messages, tools: registry.tools, signal, requiredTool }, cfg, text => { // 获取下一步决策
         emitted = true; // 禁止重试造成重复输出
         write(text); // 正常转发正文
-      }); // 模型响应完整
+      }, options.onReasoning); // 模型响应完整
     } catch (error) { // 网络层可能在响应头之前或读取正文时断开
       signal.throwIfAborted(); // 中断和超时不重试
       const cause = error instanceof TypeError ? error.cause as NodeJS.ErrnoException | undefined : undefined; // 读取网络错误码

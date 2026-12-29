@@ -56,6 +56,7 @@ async function interactive(cfg: Config, extensions: Extensions) { // 启动终�
       try { // 失败时保留已有历史
         await runTurn(session, input, { // 主循环与终端输入解耦
           registry, cfg, requiredTool, signal: turn.signal, instructions: extensions.instructions, // 携带当前模型和工具环境
+          onReasoning: text => process.stderr.write(text), // 服务附加输出只走标准错误
           write: text => process.stdout.write(text), log: console.error, // 正文和调试信息分开输出
         }); // 等待本轮完成
         console.log(); // 答案结束换行

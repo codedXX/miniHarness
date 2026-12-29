@@ -1,3 +1,6 @@
+import { parseSse } from './sse.ts'; // 将字节流解析与模型协议分开
+export { parseSse }; // 保持原有调用入口
+
 export type Call = { id: string, type: 'function', function: { name: string, arguments: string } }; // 调用编号关联后续工具结果
 export type Definition = { name: string, description: string, parameters: Record<string, unknown> }; // 对模型公开的工具描述
 export type Message = { role: 'system' | 'user' | 'assistant' | 'tool', content: string | null, tool_calls?: Call[], tool_call_id?: string }; // 支持模型仅请求工具
@@ -7,8 +10,9 @@ type Request = { // 仅在调用者明确要求时指定工具
   messages: Message[], tools?: { type: string, function: Definition }[], // 发送给模型的对话与工具声明
   requiredTool?: string, signal?: AbortSignal, // 工具选择转换为协议字段，中断信号仅供本地使用
 }; // 请求参数结束
-type Delta = { content?: string, tool_calls?: Fragment[], function_call?: unknown }; // 区分分片调用与旧版协议
-type Chunk = { choices: { delta?: Delta, finish_reason?: string | null }[], usage?: { total_tokens: number } }; // 最后一片可能只含用量
+export type Usage = { total_tokens: number, prompt_tokens?: number, completion_tokens?: number }; // 模型返回的实际用量
+type Delta = { content?: string, reasoning_content?: string, tool_calls?: Fragment[], function_call?: unknown }; // 区分分片调用与旧版协议
+export type WireStreamChunk = { choices: { delta?: Delta, finish_reason?: string | null }[], usage?: Usage }; // 最后一片可能只含用量
 
 export function config(): Config { // 从环境变量读取连接配置
   const { OPENAI_BASE_URL = 'https://api.openai.com/v1', OPENAI_API_KEY, OPENAI_MODEL } = process.env; // 默认使用兼容接口地址
@@ -21,7 +25,10 @@ async function request({ signal, requiredTool, ...wire }: Request, cfg: Config, 
   const stream_options = stream ? { include_usage: true } : undefined; // 仅流式请求附加用量选项
   const res = await fetch(`${cfg.baseUrl}/chat/completions`, { // 调用聊天补全接口
     method: 'POST', // 用请求体发送对话
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.apiKey}` }, // 设置鉴权和编码
+    headers: { // OpenAI 兼容接口要求的两个请求头
+      'content-type': 'application/json', // 按 JSON 解码请求体
+      authorization: `Bearer ${cfg.apiKey}`, // 鉴权方案和密钥间保留空格
+    }, // 设置鉴权和编码
     body: JSON.stringify({ ...wire, model: cfg.model, stream, stream_options, tool_choice }), // 省略未启用的选项
     signal, // 支持取消正在读取的响应
   }); // 等待服务返回响应头
@@ -39,26 +46,12 @@ export async function chat(req: Request, cfg: Config): Promise<Message> { // 一
   return assistantMessage(content ?? null, tool_calls ?? [], choice.finish_reason, req.requiredTool); // 两种模式共用结束校验
 } // 非流式对话结束
 
-export async function* parseSse(body: ReadableStream<Uint8Array>) { // 按事件边界还原数据
-  let buffer = ''; // 保存尚未收到空行的部分
-  const decoder = new TextDecoder(); // 跨分片保留未解码的汉字字节
-  for await (const bytes of body) { // 顺序读取网络分片
-    buffer += decoder.decode(bytes, { stream: true }); // 增量解码
-    const events = buffer.split(/\r?\n\r?\n/); // 同时支持两种换行符
-    buffer = events.pop()!; // 留下最后一个未完成的事件
-    for (const event of events) { // 一个分片可以包含多个事件
-      const data = event.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()); // 忽略心跳和事件元数据
-      if (data.length) yield data.join('\n'); // 按顺序合并多行数据
-    } // 完成本批事件
-  } // 结束网络读取
-} // 事件解析结束
-
-export async function* streamChat(req: Request, cfg: Config): AsyncGenerator<Chunk> { // 流式返回模型增量
+export async function* streamChat(req: Request, cfg: Config): AsyncGenerator<WireStreamChunk> { // 流式返回模型增量
   const res = await request(req, cfg, true); // 请求事件流
   if (!res.body) throw new Error('模型未返回响应流'); // 拒绝空响应
-  for await (const data of parseSse(res.body)) { // 按完整事件处理
-    if (data === '[DONE]') return; // 正常结束标记
-    yield JSON.parse(data) as Chunk; // 保留用量和正文等字段
+  for await (const ev of parseSse(res.body)) { // 按完整事件处理
+    if (ev.data === '[DONE]') return; // 正常结束标记
+    yield JSON.parse(ev.data) as WireStreamChunk; // 保留用量和正文等字段
   } // 缺少结束标记时不能保存残缺回答
   throw new Error('模型响应流意外中断'); // 将断流告知调用方
 } // 流式对话结束
@@ -81,7 +74,12 @@ function assistantMessage(content: string | null, calls: Call[], finish?: string
   return { role: 'assistant', content, ...(calls.length && { tool_calls: calls }) }; // 不附加空工具字段
 } // 统一生成助手消息
 
-export async function reply(req: Request, cfg: Config, write: (text: string) => void): Promise<Message> { // 统一两种模式的消息结构
+export async function reply( // 收集完整回复，按类别分发增量
+  req: Request, cfg: Config, // 请求及连接配置
+  write: (text: string) => void, // 对用户显示的正文
+  onReasoning?: (text: string) => void, // 来自服务的附加字段，仅转发不存储
+  onUsage?: (usage: Usage) => void, // 独立的用量统计通道
+): Promise<Message> { // 统一两种模式的消息结构
   if (process.env.STREAM === '0') { // 直接使用完整消息
     const message = await chat(req, cfg); // 获取正文或工具请求
     if (message.content && !req.requiredTool) write(message.content); // 指定工具时等执行结果回填后再显示正文
@@ -91,9 +89,11 @@ export async function reply(req: Request, cfg: Config, write: (text: string) => 
   let content = ''; // 累积正文
   let finish: string | undefined; // 用量分片不能覆盖之前的结束原因
   for await (const chunk of streamChat(req, cfg)) { // 逐片读取
+    if (chunk.usage) onUsage?.(chunk.usage); // 用量尾片即使没有候选也应处理
     const choice = chunk.choices?.[0]; // 用量片可能没有增量
     finish = choice?.finish_reason ?? finish; // 保留实际结束原因
     const delta = choice?.delta; // 取本次增量
+    if (delta?.reasoning_content) onReasoning?.(delta.reasoning_content); // 附加输出不拼入正文
     if (delta?.function_call) throw new Error('不支持旧版 function_call，请使用 tool_calls'); // 不执行缺少编号的旧版调用
     if (delta?.content) { // 普通对话继续即时输出
       content += delta.content; // 保存完整正文

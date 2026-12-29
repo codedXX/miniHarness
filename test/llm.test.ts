@@ -1,6 +1,6 @@
 import test from 'node:test'; // 使用内置测试器
 import assert from 'node:assert/strict'; // 检查消息及请求参数
-import { chat, streamChat } from '../src/llm.ts'; // 通过公开接口验证解析
+import { chat, parseSse, reply, streamChat } from '../src/llm.ts'; // 通过公开接口验证解析和输出
 import { runTurn } from '../src/turn.ts'; // 验证错误响应不会执行工具
 import { testSession, registry, useStream, cfg } from './helpers.ts'; // 使用隔离日志和真实注册表
 
@@ -11,6 +11,35 @@ test('普通请求不发送本地信号和流式参数', async t => { // 用本�
   }); // 测试结束自动恢复网络函数
   assert.equal((await chat({ messages: [], signal: new AbortController().signal }, cfg)).content, '收到'); // 验证正文提取
 }); // 普通请求检查完成
+
+test('事件名只作用于当前事件，多行数据按换行合并', async () => { // 区分命名事件和普通数据
+  const body = new Response('event: delta\r\ndata: 你\r\ndata: 好\r\n\r\ndata: [DONE]\n\n').body!; // 同一分片包含两个事件
+  assert.deepEqual(await Array.fromAsync(parseSse(body)), [ // 检查解析器的原始输出
+    { event: 'delta', data: '你\n好' }, // 保留事件名和数据边界
+    { event: undefined, data: '[DONE]' }, // 结束标记不继承前一个事件名
+  ]); // 完整事件序列应与输入一致
+}); // 事件解析检查完成
+
+test('流式正文、推理和用量分别输出，助手消息只保留正文', async t => { // 避免辅助字段进入下一次对话
+  useStream(t, true); // 固定启用流式模式
+  const frames = [ // 依次模拟推理、正文和用量
+    { choices: [{ delta: { reasoning_content: '分析' } }] }, // 首片没有正文
+    { choices: [{ delta: { content: '收到' }, finish_reason: 'stop' }] }, // 正文结束
+    { choices: [], usage: { total_tokens: 7 } }, // 尾片只有用量
+  ]; // 事件序列准备完成
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => { // 用本地响应代替网络
+    assert.equal(JSON.parse(String(init.body)).stream_options.include_usage, true); // 请求必须显式启用用量
+    return new Response(frames.map(frame => 'data: ' + JSON.stringify(frame) + '\n\n').join('') + 'data: [DONE]\n\n'); // 正常结束流
+  }); // 模拟接口就绪
+  const text: string[] = [], reasoning: string[] = [], totals: number[] = []; // 分别记录各个通道
+  const message = await reply({ messages: [] }, cfg, // 直接调用响应归并入口
+    part => text.push(part), part => reasoning.push(part), usage => totals.push(usage.total_tokens), // 保留调用顺序和次数
+  ); // 等待用量尾片处理完成
+  assert.deepEqual(text, ['收到']); // 正文不含推理
+  assert.deepEqual(reasoning, ['分析']); // 推理不含正文
+  assert.deepEqual(totals, [7]); // 用量仅报告一次
+  assert.deepEqual(message, { role: 'assistant', content: '收到' }); // 历史消息不含额外字段
+}); // 分流检查完成
 
 test('流式响应支持汉字拆分、心跳和用量尾片', async t => { // 每次仅送入一个字节
   const data = ': ping\r\n\r\ndata: {"choices":[{"delta":{"content":"你好"}}]}\r\n\r\ndata: {"choices":[],"usage":{"total_tokens":3}}\n\ndata: [DONE]\n\n'; // 多种事件混排
