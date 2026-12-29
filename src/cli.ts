@@ -4,6 +4,7 @@ import { connectMcp, type Extensions } from './mcp.ts'; // 按本地配置启动
 import { config, type Config } from './llm.ts'; // 引入接口配置与类型
 import { createAgentRegistry } from './subagent.ts'; // 建立含委派能力的工具表
 import type { Approval } from './registry.ts'; // 在执行前串行询问用户
+import { ApprovalChannel } from './approvals.ts'; // 外部客户端负责审批决定
 import { serveStdio } from './stdio.ts'; // 切换到结构化通信模式
 import { repl } from './repl.ts'; // 逐行输入和会话控制
 import { runTurn } from './turn.ts'; // 每次提交完整的一轮对话
@@ -12,8 +13,15 @@ async function main() { // 支持单次提问和持续会话
   const cfg = config(); // 复用同一服务配置
   const extensions = await connectMcp(); // 没有配置时不启动子进程
   try { // 两种入口共用连接生命周期
-    if (process.argv[2] === '--stdio') await serveStdio({ input: process.stdin, output: process.stdout, cfg, extensions }); // 结构化通信
-    else await interactive(cfg, extensions); // 普通终端会话
+    if (process.argv[2] === '--stdio') { // 标准流模式只输出 JSON 协议帧
+      const approvals = new ApprovalChannel(); // 模型循环和通信层共享审批通道
+      const registry = createAgentRegistry(cfg, approvals.ask, extensions); // 由宿主装配工具
+      await serveStdio({ // 输入和输出均可替换
+        input: process.stdin, // 接收客户端指令
+        output: process.stdout, // 发送服务响应
+        cfg, registry, approvals, extensions, // 注入应用依赖
+      }); // 服务结束
+    } else await interactive(cfg, extensions); // 普通终端会话
   } finally { await extensions.close(); } // 正常退出和异常退出都关闭客户端
 } // 应用入口结束
 
