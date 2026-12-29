@@ -59,11 +59,19 @@ export function timeoutStep(timeoutMs: number): ToolStep { // 第五步，计时
   return async ctx => { // 审批耗时不占用工具的执行预算
     const { tool, args, signal } = ctx; // 获取前置步骤的输出
     if (!tool || !args) throw new Error('工具或参数尚未就绪'); // 缺少前置步骤时禁止运行
-    const limit = AbortSignal.any([signal, AbortSignal.timeout(tool.timeoutMs ?? timeoutMs)]); // 合并取消与超时
-    const stopped = new Promise<never>((_, reject) => { // 防止忽略中断信号的工具阻塞调用端
-      limit.addEventListener('abort', () => reject(limit.reason), { once: true }); // 传递取消原因
-    }); // 超时保护就绪
-    ctx.output = await Promise.race([tool.run(args, limit), stopped]); // 主动向工具传递中断信号
+    const deadline = new AbortController(); // 工具完成后可单独撤销计时
+    const limit = AbortSignal.any([signal, deadline.signal]); // 合并用户取消和工具超时
+    const stopped = Promise.withResolvers<never>(); // 工具忽略信号时仍能解除等待
+    const onAbort = () => stopped.reject(limit.reason); // 保留中断原因
+    limit.addEventListener('abort', onAbort, { once: true }); // 先监听再执行工具
+    const expire = () => deadline.abort(new DOMException('工具执行超时', 'TimeoutError')); // 通知工具释放资源
+    const timer = setTimeout(expire, tool.timeoutMs ?? timeoutMs); // 保持事件循环直到工具完成或超时
+    try { // 同步抛错和异步失败也必须释放计时器
+      ctx.output = await Promise.race([tool.run(args, limit), stopped.promise]); // 同时等待结果和中断
+    } finally { // 不让已结束的调用继续占用资源
+      clearTimeout(timer); // 正常结束后不再触发超时
+      limit.removeEventListener('abort', onAbort); // 清除本次调用的监听
+    } // 执行资源释放完成
   }; // 返回执行步骤
 } // 超时步骤定义结束
 

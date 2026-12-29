@@ -38,7 +38,8 @@ async function request({ signal, requiredTool, ...wire }: Request, cfg: Config, 
 
 export async function chat(req: Request, cfg: Config): Promise<Message> { // 一次性获取完整回复
   const res = await request(req, cfg, false); // 禁用流式输出
-  const data = await res.json() as { choices?: { message?: Message & { function_call?: unknown }, finish_reason?: string }[] }; // 一次性响应结构
+  const data = await res.json() as { error?: unknown, choices?: { message?: Message & { function_call?: unknown }, finish_reason?: string }[] }; // 一次性响应结构
+  if (data.error != null) throw new Error('模型服务返回错误'); // 即使状态码正常也可能收到错误对象
   const choice = data.choices?.[0]; // 只处理首个候选
   if (!choice?.message) throw new Error('模型响应缺少助手消息'); // 防止把空响应作为对话结束
   const { content, tool_calls, function_call } = choice.message; // 只使用对话协议字段
@@ -50,8 +51,11 @@ export async function* streamChat(req: Request, cfg: Config): AsyncGenerator<Wir
   const res = await request(req, cfg, true); // 请求事件流
   if (!res.body) throw new Error('模型未返回响应流'); // 拒绝空响应
   for await (const ev of parseSse(res.body)) { // 按完整事件处理
+    if (ev.event === 'error') throw new Error('模型服务返回错误'); // 错误事件可能包含非 JSON 数据
     if (ev.data === '[DONE]') return; // 正常结束标记
-    yield JSON.parse(ev.data) as WireStreamChunk; // 保留用量和正文等字段
+    const chunk = JSON.parse(ev.data) as WireStreamChunk & { error?: unknown }; // 中转服务可能在流内报告失败
+    if (chunk.error != null) throw new Error('模型服务返回错误'); // 丢弃已拼接的调用且不回显服务端数据
+    yield chunk; // 保留用量和正文等字段
   } // 缺少结束标记时不能保存残缺回答
   throw new Error('模型响应流意外中断'); // 将断流告知调用方
 } // 流式对话结束

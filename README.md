@@ -14,7 +14,7 @@
 
 ## 第 2 章 · 最小对话
 
-在根目录运行 `Copy-Item .env.example .env` 创建不入库的本地配置，设置 `OPENAI_API_KEY`、`OPENAI_MODEL`，可选 `OPENAI_BASE_URL`（默认 `https://api.openai.com/v1`）。运行 `npm start -- "你好"`，按 Ctrl-C 取消。默认使用 SSE，设置 `STREAM=0` 可一次性返回。用 `npm test` 运行离线测试。
+首次使用且没有 `.env` 时，在根目录运行 `Copy-Item .env.example .env` 创建本地配置，设置 `OPENAI_API_KEY`、`OPENAI_MODEL`，可选 `OPENAI_BASE_URL`（默认 `https://api.openai.com/v1`）。运行 `npm start -- "你好"`，按 Ctrl-C 取消。默认使用 SSE，设置 `STREAM=0` 可一次性返回。用 `npm test` 运行离线测试。
 
 ## 第 3 章 · 多轮上下文与会话控制
 
@@ -30,7 +30,7 @@
 
 ## 第 5 章 · Agent Loop 与并行工具
 
-`runAgentLoop` 在同一轮并发执行多个工具，按调用顺序回填结果。可要求模型“同时调用 sleep_ms 等待 500 毫秒并查询时间”。轮次和工具日志写入标准错误。达到请求上限仍未得到答案时停止，不执行无法回填给模型的最后一批工具。
+`runAgentLoop` 在同一轮并发执行多个工具，按调用顺序回填结果。可要求模型“同时调用 sleep_ms 等待 500 毫秒并查询时间”。轮次、工具参数和结果写入标准错误，可能包含用户输入。达到请求上限仍未得到答案时停止，不执行无法回填给模型的最后一批工具。
 
 同一个问题中，如果连接重置且当前请求尚未输出正文，最多重试一次模型请求，计入五次上限。程序沿用会话中已保存的工具结果。重试可能产生额外模型费用。已输出部分正文、用户取消或服务返回 HTTP 错误时不自动重试。
 
@@ -69,14 +69,33 @@
 
 可以提问“请用 subagent 委派任务，只回答 1+1 的结果，再原样告诉我”。委派包含简述 `description` 和独立任务 `prompt`。子智能体拥有独立日志、系统提示和工具注册表，可使用内置工具与已连接的 MCP 工具，不能再次委派。主任务和子任务共用审批通道，工具返回值只含最终文本。
 
-## 第 12 章 · 运行与验收
+## 第 12 章 · 源码导读与验收
 
-从 `src/cli.ts` 进入，跟随 `src/turn.ts` 中的 `runTurn` 和 `runAgentLoop` 阅读主流程。模型层在 `src/llm.ts`，工具审批与执行在 `src/registry.ts`，持久化与压缩在 `src/session.ts` 和 `src/compact.ts`。
+可以从一次“现在几点”读懂主流程。[命令行](src/cli.ts)把问题交给 [runTurn](src/turn.ts)，由它准备历史和系统提示。接着 `runAgentLoop` 请求模型。如果模型选择了 `get_current_time`，程序就校验参数、申请审批、执行工具，把结果和原调用编号写进会话。下一次请求会带上这条结果，模型给出正文后循环结束。
+
+| 原文章节 | 源码入口 | 重点 |
+| --- | --- | --- |
+| 2–3 | [llm](src/llm.ts) · [sse](src/sse.ts) · [repl](src/repl.ts) | 解析模型响应、输出正文、响应中断 |
+| 4–5 | [tools](src/tools.ts) · [turn](src/turn.ts) · [chat](src/chat.ts) | 声明本地工具、并发执行、按顺序回填 |
+| 6、9 | [session](src/session.ts) · [compact](src/compact.ts) | 从事件重建历史，恢复和压缩时保护工具调用与结果的配对 |
+| 7 | [plugins](src/plugins.ts) · [registry](src/registry.ts) · [pipeline](src/pipeline.ts) | 插件决定工具来源，注册表保管工具，执行管线依次查找、解析、校验、审批和限时执行 |
+| 8 | [stdio](src/stdio.ts) · [approvals](src/approvals.ts) | 接收外部请求，把审批决定交给当前调用 |
+| 10 | [MCP 服务端](scripts/mcp-server.ts) · [MCP 客户端](src/mcp.ts) | 服务端逐行处理 JSON-RPC，客户端用 SDK 连接子进程并转发调用 |
+| 11 | [subagent](src/subagent.ts) | `createSubagentTool` 在新会话中复用 `runAgentLoop`，只返回最终文本 |
+
+### 原文片段与补充实现
+
+- 保留原文的轮次循环、`Promise.all` 并发、事件重放、五步工具管线和子智能体结构。服务附带的 `reasoning_content` 只交给输出回调，不写入对话历史。
+- 压缩按原文的 `out.splice` 片段重放。摘要直接存在 `compacted.content` 中，每次压缩只插入一条摘要。摘要请求明确禁止调用工具，并省略工具清单。
+- 补充了原文省略的接口类型、配置、资源释放和失败处理。模型报告错误时丢弃本次响应，普通工具错误以文本回传，用户取消则回滚整轮。
+- `--tool`、断线重试和损坏末行备份是本项目保留的扩展。重试不会重新执行已经完成的工具。
+
+### 验收方式
 
 | 验证目标 | 运行方式 | 预期结果 |
 | --- | --- | --- |
 | 类型与注释 | `npm run check` | TypeScript 编译检查通过，源码、测试和脚本的非空行含中文注释 |
-| 离线回归 | `npm test` | 本地 HTTP 服务模拟模型，真实启动命令行和 MCP 子进程，无需 API 密钥 |
+| 离线回归 | `npm test`，再在 PowerShell 中用 `$env:STREAM='0'` 切换默认模式后重跑 | 模拟模型响应，实际启动本地 HTTP 服务、命令行和 MCP 子进程，无需 API 密钥 |
 | 对话恢复 | 配置模型后执行 `npm start`，告诉它名字，退出并按第 6 章恢复 | 再次提问时可读到先前的问答 |
 | 工具与委派 | 按第 4、10、11 章的示例提问 | 每次执行前收到审批提示，主会话只接收工具结果 |
 

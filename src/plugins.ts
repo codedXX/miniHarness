@@ -31,12 +31,15 @@ export function createPluginContainer(plugins: readonly Plugin[], registry: Regi
     const undo: (() => void)[] = []; // 仅记录本次启动新增工具的注销函数
     const registerTool = (tool: Tool) => { // 使用注册表完成工具校验
       const unregister = registry.register(tool); // 取得该工具的注销入口
-      undo.push(unregister); // 后续插件失败时可撤销注册
+      if (!order) undo.push(unregister); // 仅启动期间需要回滚
       return unregister; // 插件也可自行注销工具
     }; // 注册入口准备完成
+    const view: Registry = Object.create(registry); // 继承动态工具清单和宿主的查询、执行方法
+    view.register = registerTool; // 插件的两个注册入口共用同一份撤销记录
     try { // 依赖检查全部通过后才开始注册
-      for (const name of ready) byName.get(name)!.setup({ registerTool, registry }); // 按拓扑顺序初始化
+      for (const name of ready) byName.get(name)!.setup({ registerTool, registry: view }); // 按拓扑顺序初始化
       order = [...ready]; // 全部成功后标记容器已启动
+      undo.length = 0; // 子智能体长期持有视图时不保留启动期回调
     } catch (error) { // 防止部分注册影响下一次启动
       for (const unregister of undo.reverse()) unregister(); // 按注册逆序撤销本批工具
       throw error; // 保留原始初始化错误

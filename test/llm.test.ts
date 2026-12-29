@@ -1,6 +1,7 @@
 import test from 'node:test'; // 使用内置测试器
 import assert from 'node:assert/strict'; // 检查消息及请求参数
 import { chat, parseSse, reply, streamChat } from '../src/llm.ts'; // 通过公开接口验证解析和输出
+import { readMessages } from '../src/session.ts'; // 确认失败的回复未进入历史
 import { runTurn } from '../src/turn.ts'; // 验证错误响应不会执行工具
 import { testSession, registry, useStream, cfg } from './helpers.ts'; // 使用隔离日志和真实注册表
 
@@ -89,3 +90,19 @@ test('已输出部分正文后断开连接不再重试', async t => { // 避免�
   assert.equal(output, '部分'); // 正文只输出一次
   assert.equal(mock.mock.callCount(), 1); // 没有重复发送
 }); // 断流测试结束
+
+test('工具分片之后收到错误时不执行工具，也不保留半轮历史', async t => { // 即使服务随后发送正常结束标记也应失败
+  useStream(t, true); // 固定使用流式响应
+  const session = testSession(t); // 两种错误都应回滚
+  const execute = t.mock.method(registry, 'execute'); // 检查是否出现工具副作用
+  const call = { index: 0, id: 't', type: 'function', function: { name: 'get_current_time', arguments: '{}' } }; // 以完整的调用开头
+  const first = JSON.stringify({ choices: [{ delta: { tool_calls: [call] } }] }); // 暂无结束原因
+  for (const error of ['data: {"error":{"message":"failed"}}', 'event: error\ndata: failed']) { // 兼容事件名与响应体报错
+    const http = t.mock.method(globalThis, 'fetch', async () => new Response(`data: ${first}\n\n${error}\n\ndata: [DONE]\n\n`)); // 模拟失败后仍有结束帧
+    const options = { cfg, registry, signal: new AbortController().signal, write: () => {} }; // 禁止输出模拟数据
+    await assert.rejects(runTurn(session, '查时间', options), /模型服务返回错误/); // 明确报告服务端异常
+    assert.equal(execute.mock.callCount(), 0); // 上游失败时不执行工具
+    assert.deepEqual(readMessages(session), []); // 再次提问不会看见残缺调用
+    http.mock.restore(); // 下一种错误使用独立响应
+  } // 错误场景结束
+}); // 回滚验证完成

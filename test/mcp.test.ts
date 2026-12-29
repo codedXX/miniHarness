@@ -2,6 +2,7 @@ import test from 'node:test'; // 真实启动本地协议子进程
 import assert from 'node:assert/strict'; // 检查服务行为
 import { join, dirname } from 'node:path'; // 将配置限制在测试目录
 import { writeFileSync } from 'node:fs'; // 创建短超时测试配置
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'; // 模拟仅返回结构化数据的服务
 import { connectMcp } from '../src/mcp.ts'; // 协议客户端
 import { createRegistry } from '../src/plugins.ts'; // 验证与工具系统的集成
 import { runTurn } from '../src/turn.ts'; // 让模型通过完整循环调用外部工具
@@ -44,6 +45,10 @@ test('本地 MCP 可发现、调用、自报错误、超时并响应取消', { t
   }); // 两轮问答验证完成
   assert.match(await call('boom', {}), /^error: boom/); // 服务的失败标志不会丢失
   assert.match(await call('slow', { ms: 3000 }), /timed out|timeout/i); // 服务超时早于注册表超时
+  await t.test('空文本列表仍保留结构化结果', async t => { // 模拟其他服务的合法返回格式
+    t.mock.method(Client.prototype, 'callTool', async () => ({ content: [], structuredContent: { count: 2 } })); // 只替换本次服务返回值
+    assert.equal(await call('echo', { text: '统计' }), '{"count":2}'); // 模型能读取完整数据
+  }); // 测试结束自动恢复真实客户端
   const waiting = call('slow', { ms: 3000 }); // 再次发起慢调用
   setTimeout(() => ac.abort(), 20); // 请求执行期间主动取消
   await assert.rejects(waiting, { name: 'AbortError' }); // 必须终止整轮

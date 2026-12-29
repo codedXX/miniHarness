@@ -15,9 +15,9 @@ function toLocalTool(client: Client, server: string, tool: McpTool, timeout: num
     parameters: tool.inputSchema, // 由注册表预编译校验
     run: async (args, signal) => { // 审批后才向子进程转发
       const result = await client.callTool({ name: tool.name, arguments: args }, undefined, { timeout, signal }); // 传递超时和取消
-      const text = Array.isArray(result.content) // 文本以外的结果保留结构
+      const text = Array.isArray(result.content) && result.content.length > 0 // 优先保留可读文本
         ? result.content.map(item => item.type === 'text' ? item.text : JSON.stringify(item)).join('\n') // 合并多段内容
-        : JSON.stringify(result); // 兼容没有内容数组的响应
+        : JSON.stringify(result.structuredContent ?? result); // 兼容仅返回结构化数据的服务
       return result.isError ? 'error: ' + text : text; // 区分服务自报失败
     }, // 转发结束
   }; // 本地工具定义结束

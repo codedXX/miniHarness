@@ -34,9 +34,6 @@ async function interactive(cfg: Config, extensions: Extensions) { // 启动终�
   if (specified && (!requiredTool || !question || question === '/exit')) throw new Error('用法：npm start -- --tool 工具名 "问题"'); // 不把工具选择带入下一轮
   const session = openSession(process.env.SESSION_ID); // 通过环境变量指定历史会话
   console.error('[session]', session.id); // 保留供下次恢复
-  const rl = createInterface({ input: process.stdin, output: process.stdout }); // 建立终端输入通道
-  const closed = new AbortController(); // 终端关闭时不再等待用户输入
-  rl.once('close', () => closed.abort()); // 处理输入流提前结束
   const approve: Approval = async (call, signal) => { // 所有工具默认都需同意
     if (!process.stdin.isTTY || closed.signal.aborted) return false; // 非交互输入不能替用户批准
     const prompt = `允许执行 ${call.function.name}(${call.function.arguments})？[y/N] `; // 展示工具与完整参数
@@ -44,6 +41,9 @@ async function interactive(cfg: Config, extensions: Extensions) { // 启动终�
     return /^y(es)?$/i.test(answer.trim()); // 默认拒绝
   }; // 审批通道就绪
   const registry = createAgentRegistry(cfg, approve, extensions, undefined, console.error); // 启动时校验插件和工具
+  const rl = createInterface({ input: process.stdin, output: process.stdout }); // 插件启动成功后再监听输入，避免失败时挂起
+  const closed = new AbortController(); // 终端关闭时不再等待用户输入
+  rl.once('close', () => closed.abort()); // 处理输入流提前结束
   const ask = (input: string, signal: AbortSignal) => runTurn(session, input, { // 历史和工具在输入循环外创建
     cfg, registry, signal, requiredTool, instructions: extensions.instructions, // 复用当前会话环境
     onReasoning: text => process.stderr.write(text), // 服务附加输出只走标准错误

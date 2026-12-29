@@ -27,6 +27,23 @@ test('重复启动容器只注册一份内置工具', () => { // 插件名和工
   assert.deepEqual(container.tools().map(tool => tool.name), ['get_current_time', 'sleep_ms']); // 仅返回已安装工具
 }); // 容器测试完成
 
+test('插件启动失败时撤销两个入口的注册，保留原有工具', () => { // 支持在同一注册表重试启动
+  const host = createToolRegistry([getCurrentTime]); // 宿主工具不参与本次回滚
+  let fail = true; // 首次初始化主动失败
+  const container = createPluginContainer([{ name: 'demo', setup({ registerTool, registry }) { // 同一插件使用两种注册路径
+    registerTool({ ...getCurrentTime, name: 'a' }); // 通过便捷入口注册
+    registry.register({ ...getCurrentTime, name: 'b' }); // 通过注册表视图注册
+    assert.deepEqual(registry.tools, host.tools); // 动态声明随注册立即变化
+    assert.equal(registry.list().length, 3); // 子任务可见全部工具
+    if (fail) throw new Error('启动失败'); // 检验失败后的注册状态
+  } }], host); // 容器使用已有注册表
+  assert.throws(container.start, /启动失败/); // 抛出原始错误
+  assert.deepEqual(host.list(), [getCurrentTime]); // 两项新增工具都已注销
+  fail = false; // 允许再次启动
+  container.start(); // 原有注册不应造成重名
+  assert.equal(host.tools.length, 3); // 两条路径都成功恢复
+}); // 插件回滚检查完成
+
 test('注册和注销同步更新本地工具与模型声明', async () => { // 直接使用工具注册表
   const registry = createToolRegistry(); // 初始没有工具或审批策略
   for (const name of ['', ' ', 'bad name']) assert.throws(() => registry.register({ ...getCurrentTime, name })); // 拒绝空名和空格
@@ -67,6 +84,12 @@ test('参数校验先于审批，拒绝与超时反馈给模型，主动取消�
   ac.abort(); // 模拟用户中止整轮
   await assert.rejects(registry.execute(call, ac.signal), { name: 'AbortError' }); // 不转为工具结果
 }); // 管线测试完成
+
+test('工具没有活跃句柄且忽略中断时仍按时返回错误', async () => { // 未决的 Promise 本身不会维持事件循环
+  const hanging = { ...getCurrentTime, run: () => new Promise<string>(() => {}) }; // 不启动任何计时器或网络连接
+  const registry = createToolRegistry([hanging], { timeoutMs: 10 }); // 只有执行管线的计时器能唤醒进程
+  assert.match(await registry.execute(hanging.name, '{}'), /^error: .*超时/); // 将超时原因回传给模型
+}); // 无句柄工具检查完成
 
 test('并行调用的审批不重叠', async () => { // 同一时刻只显示一个问题
   let busy = false; // 记录当前审批状态
