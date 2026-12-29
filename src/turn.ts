@@ -59,5 +59,6 @@ export async function runAgentLoop(session: Session, options: Options) { // 同�
       appendEvent(session, { type: 'tool_result', toolCallId: call.id, name: call.function.name, output }); // 结果与调用配对
     } // 下一次请求带上全部结果
   } // 超过最大轮数仍未得到最终答案
+  appendEvent(session, { type: 'max_rounds_reached' }); // 单独记录超限原因
   throw new Error('已达到模型请求轮次上限'); // 由会话层回滚未完成问答
 } // 智能体循环结束

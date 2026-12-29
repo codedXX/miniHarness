@@ -1,7 +1,7 @@
 import test from 'node:test'; // 验证循环的边界行为
 import assert from 'node:assert/strict'; // 检查并发与调用上限
 import { runTurn } from '../src/turn.ts'; // 通过完整一轮验证回滚
-import { readMessages } from '../src/session.ts'; // 核对断线恢复后的会话
+import { readEvents, readMessages } from '../src/session.ts'; // 核对事件和会话历史
 import { cfg, modelResponse, testSession, registry } from './helpers.ts'; // 创建隔离会话
 import { createRegistry } from '../src/registry.ts'; // 使用可控的测试工具
 
@@ -22,9 +22,12 @@ test('工具并发启动，循环第五次请求后停止', async t => { // 避�
     const message = { tool_calls: calls }; // 每次都请求新一轮
     return modelResponse(req.stream, message); // 兼容两种模型响应
   }); // 模型替身结束
-  await assert.rejects(runTurn(testSession(t), '循环', { registry, cfg, signal: new AbortController().signal, write: () => {} }), /上限/); // 不允许无限调用
+  const session = testSession(t); // 保留会话以核对上限事件
+  await assert.rejects(runTurn(session, '循环', { registry, cfg, signal: new AbortController().signal, write: () => {} }), /上限/); // 不允许无限调用
   assert.equal(requests, 5); // 限制模型请求次数
   assert.equal(started, 8); // 最后一轮不再触发工具副作用
+  assert.deepEqual(readEvents(session).slice(-2).map(e => e.type), ['max_rounds_reached', 'turn_cancelled']); // 先记录超限再回滚
+  assert.deepEqual(readMessages(session), []); // 未完成的工具调用不进入下一次请求
 }); // 循环测试完成
 
 function disconnect() { // 模拟实际观察到的连接重置
