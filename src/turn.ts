@@ -1,14 +1,14 @@
 import { compactHistory } from './compact.ts'; // 长会话在新一轮前压缩
-import { reply, type Config } from './llm.ts'; // 接收正文和工具请求
+import { createChat, type ChatOptions } from './chat.ts'; // 模型层负责请求和断线处理
 import type { Registry } from './registry.ts'; // 调用者控制可用工具集合
 import { appendEvent, readMessages, type Session } from './session.ts'; // 同步读写事件日志
 
-export type Options = { // 单次任务的模型与运行环境
-  cfg: Config, registry: Registry, signal: AbortSignal, // 必需的连接、工具与取消信号
-  system?: string, instructions?: string, // 角色提示和外部服务说明
-  requiredTool?: string, // 仅首轮要求模型请求指定工具
-  onReasoning?: (text: string) => void, // 仅交互入口显示服务返回的附加字段
-  write: (text: string) => void, log?: (text: string) => void, // 正文和调试输出分离
+export type Options = ChatOptions & { // 用户轮次需要的上下文
+  registry: Registry; // 当前智能体可用的工具
+  signal: AbortSignal; // 传播用户取消
+  system?: string; // 独立的角色提示
+  instructions?: string; // 外部工具使用说明
+  maxRounds?: number; // 可按智能体限制请求次数
 }; // 轮次配置结束
 
 export async function runTurn(session: Session, input: string, options: Options) { // 以一次用户输入为回滚单位
@@ -28,44 +28,36 @@ export async function runTurn(session: Session, input: string, options: Options)
   } // 本轮事务结束
 } // 一轮用户对话结束
 
-async function runAgentLoop(session: Session, options: Options, maxRounds = 5) { // 文档默认五次请求
-  const { registry, cfg, signal, write, log, instructions, system = 'You are a helpful assistant.' } = options; // 复用本轮配置
-  let requiredTool = options.requiredTool; // 首次有效决策前保留指定工具
-  let retried = false; // 每个问题最多重试一次连接中断
-  for (let round = 1; round <= maxRounds; round++) { // 同一问题允许多轮工具调用
-    signal.throwIfAborted(); // 取消后不继续请求
-    log?.(`[round ${round}/${maxRounds}]`); // 记录本轮进度
-    const messages = readMessages(session); // 每次请求前重建消息
-    messages.unshift({ role: 'system', content: [system, instructions].filter(Boolean).join('\n') }); // 系统提示不写入会话
-    let emitted = false; // 已对外显示的文字不可撤回
-    let answer; // 只有完整响应才写入日志
-    try { // 仅保护模型请求，绝不重新执行上一轮工具
-      answer = await reply({ messages, tools: registry.tools, signal, requiredTool }, cfg, text => { // 获取下一步决策
-        emitted = true; // 禁止重试造成重复输出
-        write(text); // 正常转发正文
-      }, options.onReasoning); // 模型响应完整
-    } catch (error) { // 网络层可能在响应头之前或读取正文时断开
-      signal.throwIfAborted(); // 中断和超时不重试
-      const cause = error instanceof TypeError ? error.cause as NodeJS.ErrnoException | undefined : undefined; // 读取网络错误码
-      if (cause?.code !== 'UND_ERR_SOCKET' && cause?.code !== 'ECONNRESET') throw error; // 不重试协议、鉴权或业务错误
-      if (retried || emitted || round === maxRounds) throw new Error('模型连接中断，本轮已取消', { cause: error }); // 不超出请求预算
-      retried = true; // 本轮仍计入五次上限
-      log?.('[retry] 模型连接中断，重试当前请求'); // 告知终端用户
-      continue; // 使用相同会话及工具选择重建请求
-    } // 重试处理结束
-    requiredTool = undefined; // 工具结果回填后恢复自动选择
-    signal.throwIfAborted(); // 取消后不执行工具
-    if (!answer.tool_calls?.length && !answer.content?.trim()) throw new Error('模型没有返回正文或工具调用'); // 不记录空答案
-    appendEvent(session, { type: 'assistant_message', content: answer.content, toolCalls: answer.tool_calls ?? [] }); // 必须先保存工具调用声明
-    if (!answer.tool_calls?.length) return answer.content ?? ''; // 没有工具时直接结束
-    if (round === maxRounds) break; // 无法再次请求时不执行额外操作
-    const results = await Promise.all(answer.tool_calls.map(async call => ({ // 同轮工具并发执行
-      call, output: await registry.execute(call, signal), // 保存原始编号和输出
-    }))); // 所有调用结束后按原序处理
-    for (const { call, output } of results) { // 完成先后不影响编号配对
-      log?.(`[tool] ${call.function.name} → ${output}`); // 输出观察信息
-      appendEvent(session, { type: 'tool_result', toolCallId: call.id, name: call.function.name, output }); // 回填模型需要的消息
-    } // 带上所有结果再次请求
-  } // 防止模型反复请求工具
-  throw new Error('已达到模型请求轮次上限'); // 让调用者知道本轮未完成
+export async function runAgentLoop(session: Session, options: Options) { // 同一个问题可多次调用模型
+  const { registry, signal, log, maxRounds = 5 } = options; // 原文默认最多五次请求
+  const system = options.system ?? 'You are a helpful assistant.'; // 默认角色
+  const systemPrompt = [system, options.instructions].filter(Boolean).join('\n'); // 服务说明附加到系统提示
+  const chat = createChat(options); // 连接配置、断线重试和输出通道在循环外绑定
+  const wireTools = registry.tools; // 传给模型的工具清单
+
+  for (let round = 1; round <= maxRounds; round++) { // 第 5 章的主循环
+    signal.throwIfAborted(); // 取消后不再请求
+    log?.(`[round ${round}/${maxRounds}]`); // 轮次日志便于观察工具调用
+    const messages = readMessages(session); // 第 6 章以会话文件为准
+    messages.unshift({ role: 'system', content: systemPrompt }); // 系统提示始终放在首位
+    const answer = await chat(messages, signal, wireTools); // 模型决定下一步
+    if (!answer) { // 断线时不追加不完整消息
+      if (round === maxRounds) throw new Error('模型连接中断，已达到请求上限'); // 不越过预算
+      log?.('[retry] 模型连接中断，重试当前请求'); // 只重发上次模型请求
+      continue; // 沿用原始会话
+    } // 收到完整决策
+    const { text, toolCalls } = answer; // 一条回复可包含多个调用
+    appendEvent(session, { type: 'assistant_message', content: text, toolCalls }); // 先登记调用
+    if (!toolCalls.length) return text ?? ''; // 没有调用时直接交付答案
+    if (round === maxRounds) break; // 最后一次没有机会回填结果
+
+    const results = await Promise.all( // 同一轮的工具并行执行
+      toolCalls.map(async call => ({ call, output: await registry.execute(call, signal) })), // 结果保留调用编号
+    ); // 等待全部工具结束
+    for (const { call, output } of results) { // 按原始请求顺序回填
+      log?.(`[tool] ${call.function.name}(${call.function.arguments}) → ${output}`); // 保留原文的工具日志格式
+      appendEvent(session, { type: 'tool_result', toolCallId: call.id, name: call.function.name, output }); // 结果与调用配对
+    } // 下一次请求带上全部结果
+  } // 超过最大轮数仍未得到最终答案
+  throw new Error('已达到模型请求轮次上限'); // 由会话层回滚未完成问答
 } // 智能体循环结束
