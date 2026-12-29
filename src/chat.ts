@@ -1,12 +1,15 @@
 import { reply, type Config, type Message, type Definition, type Usage } from './llm.ts'; // 复用普通与流式请求
 
-export type ChatOptions = { // 一次用户提问期间不变的模型配置
-  cfg: Config; // 接口地址、凭据和模型名
-  requiredTool?: string; // 首次有效响应需要选择的工具
+export type Sink = { // 宿主选择接收哪些输出
   write: (text: string) => void; // 显示正文
   log?: (text: string) => void; // 调试日志
   onReasoning?: (text: string) => void; // 服务返回的附加输出
   onUsage?: (usage: Usage) => void; // 流式用量尾片
+}; // 输出通道结束
+
+export type ChatOptions = Sink & { // 一次用户提问期间不变的模型配置
+  cfg: Config; // 接口地址、凭据和模型名
+  requiredTool?: string; // 首次有效响应需要选择的工具
 }; // 对话选项结束
 
 function isDisconnect(error: unknown) { // 只识别真实连接重置

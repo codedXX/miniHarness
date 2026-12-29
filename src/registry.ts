@@ -62,7 +62,7 @@ export function createToolRegistry(tools: readonly Tool[] = [], options: ToolReg
 
   const list = () => [...byName.values()]; // 返回最新注册表的快照
   return { // 本地实现和模型可见声明分开
-    register, list, execute, // 注册、查询与执行
+    register, list, execute, timeoutMs, // 子注册表可继承父级工具时限
     get tools() { // 注销后下一次读取不会包含旧工具
       return list().map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } })); // 只传协议字段
     }, // 工具声明生成结束
