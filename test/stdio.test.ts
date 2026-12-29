@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'; // 检查每条响应
 import { PassThrough } from 'node:stream'; // 双向内存通道
 import { createInterface } from 'node:readline'; // 逐行接收服务输出
 import { dirname } from 'node:path'; // 复用临时测试目录
-import { testSession } from './helpers.ts'; // 创建隔离目录
+import { cfg, modelResponse, testSession } from './helpers.ts'; // 创建隔离目录
 import { serveStdio } from '../src/stdio.ts'; // 被测标准输入输出服务
 
 test('服务可在运行中审批、恢复会话、取消并退出', { timeout: 5000 }, async t => { // 超时可发现控制消息死锁
@@ -12,13 +12,11 @@ test('服务可在运行中审批、恢复会话、取消并退出', { timeout: 
   const iterator = lines[Symbol.asyncIterator](); // 保留提前到达的响应
   const next = async () => JSON.parse((await iterator.next()).value!); // 解析服务的下一条输出
   const send = (id: number, method: string, params = {}) => input.write(JSON.stringify({ id, method, params }) + '\n'); // 向服务写入指令
-  const cfg = { baseUrl: '', model: 'mock', apiKey: 'test' }; // 模拟模型配置
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => { // 当工具结果返回时才回答
     const req = JSON.parse(String(init.body)); // 读取请求
     const call = { index: 0, id: 't', type: 'function', function: { name: 'get_current_time', arguments: '{}' } }; // 模拟查时间
     const message = req.messages.at(-1).role === 'tool' ? { content: '完成' } : { tool_calls: [call], content: null }; // 发起审批或给出答案
-    const data = { choices: [{ delta: message, message }] }; // 兼容两种请求
-    return req.stream ? new Response(`data: ${JSON.stringify(data)}\n\ndata: [DONE]\n\n`) : Response.json(data); // 模拟网络响应
+    return modelResponse(req.stream, message); // 兼容两种模型响应
   }); // 完成模型配置
   const service = serveStdio({ cfg, input, output, dir: dirname(testSession(t).file) }); // 启动异步读取
   send(1, 'prompt', { message: '时间' }); // 等待审批

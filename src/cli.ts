@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline/promises'; // 按行读取用户输入
 import { openSession } from './session.ts'; // 新建或恢复会话
 import { connectMcp, type Extensions } from './mcp.ts'; // 按本地配置启动扩展
-import { config, type Config } from './llm.ts'; // 引入接口配置和消息类型
+import { config, type Config } from './llm.ts'; // 引入接口配置与类型
 import { createAgentRegistry } from './subagent.ts'; // 建立含委派能力的工具表
 import { serialApproval } from './registry.ts'; // 在执行前串行询问用户
 import { serveStdio } from './stdio.ts'; // 切换到结构化通信模式
@@ -50,7 +50,10 @@ async function interactive(cfg: Config, extensions: Extensions) { // 启动终�
       if (!input) { rl.prompt(); continue; } // 空行不发给模型
       turn = new AbortController(); // 每个问题可独立取消
       try { // 失败时保留已有历史
-        await runTurn(session, input, { registry, instructions: extensions.instructions, cfg, signal: turn.signal, write: text => process.stdout.write(text), log: console.error }); // 输出当前回答
+        await runTurn(session, input, { // 主循环与终端输入解耦
+          registry, cfg, signal: turn.signal, instructions: extensions.instructions, // 携带当前模型和工具环境
+          write: text => process.stdout.write(text), log: console.error, // 正文和调试信息分开输出
+        }); // 等待本轮完成
         console.log(); // 答案结束换行
       } catch (error) { // 区分单次退出与交互重试
         if (question) throw error; // 单次失败返回非零状态

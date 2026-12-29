@@ -29,7 +29,9 @@ export async function connectMcp(file = 'mcp.json') { // 配置文件缺省时�
             parameters: tool.inputSchema, // 由注册表预编译校验
             run: async (args, signal) => { // 审批后才向子进程转发
               const result = await client.callTool({ name: tool.name, arguments: args }, undefined, { timeout, signal }); // 传递超时和取消
-              const text = Array.isArray(result.content) ? result.content.map(item => item.type === 'text' ? item.text : JSON.stringify(item)).join('\n') : JSON.stringify(result); // 提取文本并兼容结构化内容
+              const text = Array.isArray(result.content) // 文本以外的结果保留结构
+                ? result.content.map(item => item.type === 'text' ? item.text : JSON.stringify(item)).join('\n') // 合并多段内容
+                : JSON.stringify(result); // 兼容没有内容数组的响应
               return result.isError ? 'error: ' + text : text; // 区分服务自报失败
             }, // 转发结束
           }); // 添加到当前服务

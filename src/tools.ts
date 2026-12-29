@@ -12,7 +12,10 @@ const tools: Tool[] = [ // 内置工具清单
   { // 演示多个工具同时执行
     name: 'sleep_ms', // 模型使用的等待工具名
     description: '等待指定毫秒数后返回等待时长', // 明确时间单位
-    parameters: { type: 'object', properties: { ms: { type: 'integer', minimum: 0, maximum: 30000 } }, required: ['ms'], additionalProperties: false }, // 限制最长等待
+    parameters: { // 参数必须是指定范围内的整数
+      type: 'object', required: ['ms'], additionalProperties: false, // 拒绝多余参数
+      properties: { ms: { type: 'integer', minimum: 0, maximum: 30000 } }, // 限制最长等待
+    }, // 参数定义结束
     run: async ({ ms }, signal) => { // 中断直接传递到计时器
       await sleep(Number(ms), undefined, { signal }); // 异步等待不占用主线程
       return String(ms); // 返回约定的毫秒数

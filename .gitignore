@@ -1,6 +1,7 @@
 node_modules/
 .env
 .env.*
+!.env.example
 .sessions/
 mcp.json
 *.log

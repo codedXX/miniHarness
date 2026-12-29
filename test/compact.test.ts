@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'; // 比对历史消息
 import { dirname } from 'node:path'; // 获取临时会话目录
 import { compactHistory, estimateTokens } from '../src/compact.ts'; // 压缩实现
 import { appendEvent, readMessages, openSession } from '../src/session.ts'; // 检查重放结果
-import { testSession } from './helpers.ts'; // 使用临时日志
+import { cfg, testSession } from './helpers.ts'; // 使用临时日志
 
 test('压缩保留完整工具轮次，空摘要不改历史，重启不重复摘要', async t => { // 同时验证预算、配对和恢复
   assert.equal(estimateTokens('现在几点？abc'), 6); // 对照文档示例
@@ -23,7 +23,7 @@ test('压缩保留完整工具轮次，空摘要不改历史，重启不重复�
     assert.deepEqual(req.messages.slice(0, -1), before.slice(0, 2)); // 旧轮次之后只有总结指令
     return Response.json({ choices: [{ message: { content: summary } }] }); // 返回指定摘要
   }); // 摘要模型就绪
-  const compact = () => compactHistory(s, { baseUrl: '', model: 'mock', apiKey: 'test' }, new AbortController().signal); // 重用请求配置
+  const compact = () => compactHistory(s, cfg, new AbortController().signal); // 重用请求配置
   await compact(); // 第一次为空
   assert.deepEqual(readMessages(s), before); // 不应破坏历史
   summary = '旧问题已解决'; // 第二次返回有效摘要
@@ -32,3 +32,14 @@ test('压缩保留完整工具轮次，空摘要不改历史，重启不重复�
   assert.equal(restored[0].content, '历史摘要\n' + summary); // 只保留一条摘要
   assert.deepEqual(restored.slice(1), before.slice(2)); // 最近完整问答逐条不变
 }); // 压缩测试完成
+
+test('旧轮次过长且最近一轮较短时仍会压缩', async t => { // 大段旧内容不能被全部划进保留区
+  const s = testSession(t); // 创建历史
+  for (const content of ['旧'.repeat(13000), '新']) { // 总量超过阈值，最近问答远小于保留预算
+    appendEvent(s, { type: 'user_message', content }); // 分别加入两次输入
+    appendEvent(s, { type: 'assistant_message', content: '收到', toolCalls: [] }); // 正常结束每轮
+  } // 历史写入完成
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ choices: [{ message: { content: '概要' } }] })); // 提供短摘要
+  await compactHistory(s, cfg, new AbortController().signal); // 压缩旧问答
+  assert.deepEqual(readMessages(s).map(m => m.content), ['历史摘要\n概要', '新', '收到']); // 只保留最近一轮原文
+}); // 大段旧消息回归测试完成

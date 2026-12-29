@@ -22,7 +22,7 @@ export async function serveStdio({ input, output, cfg, dir, extensions }: Port) 
     pending = { approvalId, resolve }; // 先登记再发送消息
     const cancel = () => resolve(false); // 取消时解除等待
     signal.addEventListener('abort', cancel, { once: true }); // 监听本轮中断
-    send({ id: active?.id, method: 'approval', approvalId, ...call.function }); // 发送工具名称和参数
+    send({ id: active?.id, method: 'approval', approvalId, name: call.function.name, arguments: call.function.arguments }); // 发送工具名称和参数
     try { return await promise; } finally { // 决定抵达或中断后清理
       signal.removeEventListener('abort', cancel); // 不影响之后的审批
       pending = undefined; // 释放当前槽位
@@ -58,7 +58,9 @@ export async function serveStdio({ input, output, cfg, dir, extensions }: Port) 
         const session = openSession(params.sessionId, dir); // 新建或恢复指定会话
         const ac = new AbortController(); // 独立管理本轮生命周期
         active = { id: msg.id, ac }; // 在启动前登记取消入口
-        task = runTurn(session, params.message, { cfg, registry, instructions: extensions?.instructions, signal: ac.signal, write: () => {} }).then( // 只发送最终回答
+        task = runTurn(session, params.message, { // 按当前会话调度任务
+          cfg, registry, instructions: extensions?.instructions, signal: ac.signal, write: () => {}, // 不混入终端输出
+        }).then( // 只发送最终回答
           text => { active = undefined; send({ id, result: { sessionId: session.id, text } }); }, // 返回恢复所需编号
           error => { active = undefined; send({ id, error: ac.signal.aborted ? '已取消' : String(error) }); }, // 返回结构化错误
         ); // 不阻塞后续审批消息

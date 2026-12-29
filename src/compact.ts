@@ -16,9 +16,11 @@ export async function compactHistory(session: Session, cfg: Config, signal: Abor
   if (costs.reduce((sum, cost) => sum + cost, 0) <= threshold) return; // 短对话不发额外请求
   let cut = messages.length; // 从末尾向前找保留区间
   let used = 0; // 已保留消息的开销
-  do { // 至少保留最近一个完整问答
-    used += costs[--cut]; // 扩展保留区间
-  } while (cut > 0 && (used < keep || messages[cut].role !== 'user')); // 移动到用户输入边界，不拆分调用链
+  for (let i = messages.length - 1; i >= 0; i--) { // 从最新一轮开始计算
+    used += costs[i]; // 按完整消息累加
+    if (used > keep && cut < messages.length) break; // 已保留一轮后不能再引入超预算的旧轮
+    if (messages[i].role === 'user') cut = i; // 只在用户输入处切分，保留工具配对
+  } // 至少保留最近的完整问答
   if (cut < 2) return; // 没有完整旧轮次时不重复压缩单条摘要
   const instruction: Message = { role: 'user', content: '请只总结前面的对话，保留目标、约束、关键事实和未完成事项。不要调用任何工具。' }; // 生成交接摘要
   const result = await chat({ messages: [...messages.slice(0, cut), instruction], signal }, cfg); // 不提供工具声明

@@ -4,7 +4,7 @@
 
 ## 第 1 章 · 工程准备
 
-安装 Node.js 24 后，在仓库根目录执行 `npm ci` 安装开发依赖，再用 `npm run check` 检查源码。Node 直接执行 TypeScript 文件，开发时无需编译产物。
+安装 Node.js 24 后，在仓库根目录执行 `npm ci` 安装项目依赖，再用 `npm run check` 检查源码。Node 直接执行 TypeScript 文件，开发时无需编译产物。
 
 章节按提交顺序推进。第 2～5 章从对话走到工具循环，第 6～9 章处理会话、工具管理、对外协议和上下文压缩，第 10～11 章接入 MCP 和子智能体，第 12 章汇总运行和验证方法。
 
@@ -12,7 +12,7 @@
 
 ## 第 2 章 · 最小对话
 
-在根目录创建不入库的 `.env`，设置 `OPENAI_API_KEY`、`OPENAI_MODEL`，可选 `OPENAI_BASE_URL`（默认 `https://api.openai.com/v1`）。运行 `npm start -- "你好"`，按 Ctrl-C 取消。默认使用 SSE，设置 `STREAM=0` 可一次性返回。用 `npm test` 运行离线测试。
+在根目录运行 `Copy-Item .env.example .env` 创建不入库的本地配置，设置 `OPENAI_API_KEY`、`OPENAI_MODEL`，可选 `OPENAI_BASE_URL`（默认 `https://api.openai.com/v1`）。运行 `npm start -- "你好"`，按 Ctrl-C 取消。默认使用 SSE，设置 `STREAM=0` 可一次性返回。用 `npm test` 运行离线测试。
 
 ## 第 3 章 · 多轮上下文与会话控制
 
@@ -60,3 +60,18 @@
 ## 第 11 章 · 子智能体
 
 可以提问“请用 subagent 委派任务，只回答 1+1 的结果，再原样告诉我”。委派包含简述 `description` 和独立任务 `prompt`。子智能体拥有独立日志、系统提示和工具注册表，可使用内置工具与已连接的 MCP 工具，不能再次委派。主任务和子任务共用审批通道，工具返回值只含最终文本。
+
+## 第 12 章 · 运行与验收
+
+从 `src/cli.ts` 进入，跟随 `src/turn.ts` 中的 `runTurn` 和 `runAgentLoop` 阅读主流程。模型层在 `src/llm.ts`，工具审批与执行在 `src/registry.ts`，持久化与压缩在 `src/session.ts` 和 `src/compact.ts`。
+
+| 验证目标 | 运行方式 | 预期结果 |
+| --- | --- | --- |
+| 类型与注释 | `npm run check` | TypeScript 编译检查通过，源码、测试和脚本的非空行含中文注释 |
+| 离线回归 | `npm test` | 本地 HTTP 服务模拟模型，真实启动命令行和 MCP 子进程，无需 API 密钥 |
+| 对话恢复 | 配置模型后执行 `npm start`，告诉它名字，退出并按第 6 章恢复 | 再次提问时可读到先前的问答 |
+| 工具与委派 | 按第 4、10、11 章的示例提问 | 每次执行前收到审批提示，主会话只接收工具结果 |
+
+测试按功能分布在 `test/`。异常工具编号在写入会话前被拒绝。进程中断留下无法解析的末行时，恢复流程把残片另存为 `.partial-<编号>` 文件，再回滚该轮。取消不会撤销已经执行的工具副作用。
+
+本项目用来学习运行循环。持久化范围是单次会话，未实现跨会话长期记忆、自动化模型评测、分级权限或执行沙箱。

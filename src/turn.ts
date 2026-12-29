@@ -3,7 +3,11 @@ import { reply, type Config } from './llm.ts'; // 接收正文和工具请求
 import type { Registry } from './registry.ts'; // 调用者控制可用工具集合
 import { appendEvent, readMessages, type Session } from './session.ts'; // 同步读写事件日志
 
-export type Options = { registry: Registry, instructions?: string, system?: string, cfg: Config, signal: AbortSignal, write: (text: string) => void, log?: (text: string) => void }; // 分开正文输出与调试信息
+export type Options = { // 单次任务的模型与运行环境
+  cfg: Config, registry: Registry, signal: AbortSignal, // 必需的连接、工具与取消信号
+  system?: string, instructions?: string, // 角色提示和外部服务说明
+  write: (text: string) => void, log?: (text: string) => void, // 正文和调试输出分离
+}; // 轮次配置结束
 
 export async function runTurn(session: Session, input: string, options: Options) { // 以一次用户输入为回滚单位
   options.signal.throwIfAborted(); // 已取消的输入不进入日志
@@ -18,8 +22,9 @@ export async function runTurn(session: Session, input: string, options: Options)
   } // 本轮事务结束
 } // 一轮用户对话结束
 
-async function runAgentLoop(session: Session, { registry, cfg, signal, write, log, instructions, system = 'You are a helpful assistant.' }: Options, maxRounds = 5) { // 控制最大调用次数
-  for (let round = 1; round <= maxRounds; round++) { // 文档示例限定五次模型请求
+async function runAgentLoop(session: Session, options: Options, maxRounds = 5) { // 文档默认五次请求
+  const { registry, cfg, signal, write, log, instructions, system = 'You are a helpful assistant.' } = options; // 复用本轮配置
+  for (let round = 1; round <= maxRounds; round++) { // 同一问题允许多轮工具调用
     signal.throwIfAborted(); // 取消后不继续请求
     log?.(`[round ${round}/${maxRounds}]`); // 记录本轮进度
     const messages = readMessages(session); // 每次请求前重建消息

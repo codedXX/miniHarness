@@ -53,23 +53,36 @@ export async function* streamChat(req: Request, cfg: Config): AsyncGenerator<Chu
   throw new Error('模型响应流意外中断'); // 将断流告知调用方
 } // 流式对话结束
 
+function assistantMessage(content: string | null, calls: Call[] = []): Message { // 两种响应共用调用完整性检查
+  const ids = new Set<string>(); // 不同工具结果必须能唯一匹配
+  for (const call of calls) { // 在写入日志或执行前拒绝异常响应
+    if (typeof call?.id !== 'string' || !call.id.trim() || ids.has(call.id)) throw new Error('工具调用编号缺失或重复'); // 避免重复副作用
+    if (call.type !== 'function' || !call.function?.name || typeof call.function.arguments !== 'string') throw new Error('工具调用格式无效'); // 参数内容由注册表校验
+    ids.add(call.id); // 记录本轮已见编号
+  } // 调用结构检查完成
+  return { role: 'assistant', content, ...(calls.length && { tool_calls: calls }) }; // 不附加空工具字段
+} // 统一生成助手消息
+
 export async function reply(req: Request, cfg: Config, write: (text: string) => void): Promise<Message> { // 统一两种模式的消息结构
   if (process.env.STREAM === '0') { // 直接使用完整消息
     const message = await chat(req, cfg); // 获取正文或工具请求
     if (message.content) write(message.content); // 正文可以为空
-    return { role: 'assistant', content: message.content, ...(message.tool_calls?.length && { tool_calls: message.tool_calls }) }; // 只保留对话字段
+    return assistantMessage(message.content ?? null, message.tool_calls ?? []); // 只保留对话字段
   } // 流式响应需要手动拼接
-  const calls: Call[] = []; // 按调用序号收集参数
+  const calls = new Map<number, Call>(); // 按调用序号收集参数
   let content = ''; // 累积正文
   for await (const chunk of streamChat(req, cfg)) { // 逐片读取
     const delta = chunk.choices[0]?.delta; // 用量片可能没有增量
     if (delta?.content) { content += delta.content; write(delta.content); } // 同步显示并保存正文
     for (const part of delta?.tool_calls ?? []) { // 同一片可以含多个工具
-      const call = calls[part.index] ??= { id: '', type: 'function', function: { name: '', arguments: '' } }; // 首片初始化
+      if (!Number.isSafeInteger(part.index) || part.index < 0) throw new Error('工具分片序号无效'); // 防止异常序号写入数组
+      const call: Call = calls.get(part.index) ?? { id: '', type: 'function', function: { name: '', arguments: '' } }; // 首片初始化
+      calls.set(part.index, call); // 允许各工具交错送达
       if (part.id) call.id = part.id; // 编号通常只在第一片出现
       call.function.name += part.function?.name ?? ''; // 拼接函数名
       call.function.arguments += part.function?.arguments ?? ''; // 等所有片段到齐后再解析
     } // 完成本片调用合并
   } // 完整消息已就绪
-  return { role: 'assistant', content, ...(calls.length && { tool_calls: calls }) }; // 无调用时省略工具字段
+  const ordered = Array.from({ length: calls.size }, (_, index) => calls.get(index)!); // 恢复连续顺序，缺片由统一校验拦截
+  return assistantMessage(content, ordered); // 发送前校验所有编号
 } // 响应归并结束
