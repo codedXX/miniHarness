@@ -9,3 +9,7 @@ export function testSession(t: TestContext) { // 每个测试独占目录
   t.after(() => rmSync(dir, { recursive: true, force: true })); // 移除本次创建的测试数据
   return openSession('demo', dir); // 返回初始会话
 } // 测试会话准备完成
+
+import { builtinPlugins } from '../src/tools.ts'; // 离线测试只运行内置工具
+import { createRegistry } from '../src/registry.ts'; // 使用真实参数校验
+export const registry = createRegistry(builtinPlugins, async () => true); // 测试明确授权内置工具
