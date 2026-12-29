@@ -6,6 +6,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "start": "node --env-file-if-exists=.env src/cli.ts",
     "check": "tsc --noEmit && node scripts/check-comments.ts",
     "test": "node --test test/*.test.ts"
   },

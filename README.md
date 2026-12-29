@@ -9,3 +9,7 @@
 章节按提交顺序推进。第 2～5 章从对话走到工具循环，第 6～9 章处理会话、工具管理、对外协议和上下文压缩，第 10～11 章接入 MCP 和子智能体，第 12 章汇总运行和验证方法。
 
 每个非空 TypeScript 代码行都有中文注释。包清单和锁文件使用标准 JSON。
+
+## 第 2 章 · 最小对话
+
+在根目录创建不入库的 `.env`，设置 `OPENAI_API_KEY`、`OPENAI_MODEL`，可选 `OPENAI_BASE_URL`（默认 `https://api.openai.com/v1`）。运行 `npm start -- "你好"`，按 Ctrl-C 取消。默认使用 SSE，设置 `STREAM=0` 可一次性返回。用 `npm test` 运行离线测试。
