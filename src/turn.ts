@@ -3,7 +3,7 @@ import { reply, type Config } from './llm.ts'; // 接收正文和工具请求
 import type { Registry } from './registry.ts'; // 调用者控制可用工具集合
 import { appendEvent, readMessages, type Session } from './session.ts'; // 同步读写事件日志
 
-export type Options = { registry: Registry, system?: string, cfg: Config, signal: AbortSignal, write: (text: string) => void, log?: (text: string) => void }; // 分开正文输出与调试信息
+export type Options = { registry: Registry, instructions?: string, system?: string, cfg: Config, signal: AbortSignal, write: (text: string) => void, log?: (text: string) => void }; // 分开正文输出与调试信息
 
 export async function runTurn(session: Session, input: string, options: Options) { // 以一次用户输入为回滚单位
   options.signal.throwIfAborted(); // 已取消的输入不进入日志
@@ -18,12 +18,12 @@ export async function runTurn(session: Session, input: string, options: Options)
   } // 本轮事务结束
 } // 一轮用户对话结束
 
-async function runAgentLoop(session: Session, { registry, cfg, signal, write, log, system = 'You are a helpful assistant.' }: Options, maxRounds = 5) { // 控制最大调用次数
+async function runAgentLoop(session: Session, { registry, cfg, signal, write, log, instructions, system = 'You are a helpful assistant.' }: Options, maxRounds = 5) { // 控制最大调用次数
   for (let round = 1; round <= maxRounds; round++) { // 文档示例限定五次模型请求
     signal.throwIfAborted(); // 取消后不继续请求
     log?.(`[round ${round}/${maxRounds}]`); // 记录本轮进度
     const messages = readMessages(session); // 每次请求前重建消息
-    messages.unshift({ role: 'system', content: system }); // 系统提示不写入会话
+    messages.unshift({ role: 'system', content: [system, instructions].filter(Boolean).join('\n') }); // 系统提示不写入会话
     const answer = await reply({ messages, tools: registry.tools, signal }, cfg, write); // 获取下一步决策
     signal.throwIfAborted(); // 取消后不执行工具
     appendEvent(session, { type: 'assistant_message', content: answer.content, toolCalls: answer.tool_calls ?? [] }); // 必须先保存工具调用声明

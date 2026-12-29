@@ -1,3 +1,4 @@
+import type { Extensions } from './mcp.ts'; // 可选的外部工具与说明
 import { randomUUID } from 'node:crypto'; // 审批编号与请求编号独立
 import { createInterface } from 'node:readline'; // 每行解析一个协议对象
 import { createRegistry, serialApproval } from './registry.ts'; // 协议复用工具审批管线
@@ -5,9 +6,9 @@ import { builtinPlugins } from './tools.ts'; // 提供与命令行相同的工�
 import { openSession } from './session.ts'; // 允许客户端指定会话
 import { runTurn, type Options } from './turn.ts'; // 复用用户轮次处理
 
-type Port = { input: NodeJS.ReadableStream, output: NodeJS.WritableStream, cfg: Options['cfg'], dir?: string }; // 通道可替换为测试流
+type Port = { input: NodeJS.ReadableStream, output: NodeJS.WritableStream, cfg: Options['cfg'], dir?: string, extensions?: Extensions }; // 通道可替换为测试流
 type Id = string | number; // 调用方生成请求编号
-export async function serveStdio({ input, output, cfg, dir }: Port) { // 单个连接同时处理一个问题
+export async function serveStdio({ input, output, cfg, dir, extensions }: Port) { // 单个连接同时处理一个问题
   const lines = createInterface({ input, crlfDelay: Infinity }); // 支持不同系统行尾
   const send = (data: object) => output.write(JSON.stringify(data) + '\n'); // 标准输出只写协议帧
   let active: { id: Id, ac: AbortController } | undefined; // 记录可取消的当前请求
@@ -27,7 +28,7 @@ export async function serveStdio({ input, output, cfg, dir }: Port) { // 单个�
       pending = undefined; // 释放当前槽位
     } // 审批处理完成
   }); // 审批通道就绪
-  const registry = createRegistry(builtinPlugins, approve); // 服务使用相同的插件注册机制
+  const registry = createRegistry([...builtinPlugins, ...extensions?.plugins ?? []], approve); // 服务使用相同的插件注册机制
   for await (const line of lines) { // 处理问题期间继续读控制消息
     let id: Id | null = null; // 解析失败时返回空编号
     try { // 单条错误不关闭服务
@@ -57,7 +58,7 @@ export async function serveStdio({ input, output, cfg, dir }: Port) { // 单个�
         const session = openSession(params.sessionId, dir); // 新建或恢复指定会话
         const ac = new AbortController(); // 独立管理本轮生命周期
         active = { id: msg.id, ac }; // 在启动前登记取消入口
-        task = runTurn(session, params.message, { cfg, registry, signal: ac.signal, write: () => {} }).then( // 只发送最终回答
+        task = runTurn(session, params.message, { cfg, registry, instructions: extensions?.instructions, signal: ac.signal, write: () => {} }).then( // 只发送最终回答
           text => { active = undefined; send({ id, result: { sessionId: session.id, text } }); }, // 返回恢复所需编号
           error => { active = undefined; send({ id, error: ac.signal.aborted ? '已取消' : String(error) }); }, // 返回结构化错误
         ); // 不阻塞后续审批消息

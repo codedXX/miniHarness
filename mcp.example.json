@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "demo": {
+      "command": "node",
+      "args": ["scripts/mcp-server.ts"],
+      "toolCallTimeoutMs": 5000
+    }
+  }
+}

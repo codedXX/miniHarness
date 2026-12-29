@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline/promises'; // 按行读取用户输入
 import { openSession } from './session.ts'; // 新建或恢复会话
-import { config } from './llm.ts'; // 引入接口配置和消息类型
+import { connectMcp, type Extensions } from './mcp.ts'; // 按本地配置启动扩展
+import { config, type Config } from './llm.ts'; // 引入接口配置和消息类型
 import { builtinPlugins } from './tools.ts'; // 启用内置工具
 import { createRegistry, serialApproval } from './registry.ts'; // 在执行前串行询问用户
 import { serveStdio } from './stdio.ts'; // 切换到结构化通信模式
@@ -8,7 +9,14 @@ import { runTurn } from './turn.ts'; // 每次提交完整的一轮对话
 
 async function main() { // 支持单次提问和持续会话
   const cfg = config(); // 复用同一服务配置
-  if (process.argv[2] === '--stdio') return serveStdio({ input: process.stdin, output: process.stdout, cfg }); // 协议模式不输出终端提示
+  const extensions = await connectMcp(); // 没有配置时不启动子进程
+  try { // 两种入口共用连接生命周期
+    if (process.argv[2] === '--stdio') await serveStdio({ input: process.stdin, output: process.stdout, cfg, extensions }); // 结构化通信
+    else await interactive(cfg, extensions); // 普通终端会话
+  } finally { await extensions.close(); } // 正常退出和异常退出都关闭客户端
+} // 应用入口结束
+
+async function interactive(cfg: Config, extensions: Extensions) { // 启动终端交互
   const session = openSession(process.env.SESSION_ID); // 通过环境变量指定历史会话
   console.error('[session]', session.id); // 保留供下次恢复
   const question = process.argv.slice(2).join(' ').trim(); // 有参数时只回答一次
@@ -21,7 +29,7 @@ async function main() { // 支持单次提问和持续会话
     const answer = await rl.question(prompt, { signal: AbortSignal.any([signal, closed.signal]) }); // 等待决定或取消
     return /^y(es)?$/i.test(answer.trim()); // 默认拒绝
   }); // 审批通道就绪
-  const registry = createRegistry(builtinPlugins, approve); // 启动时校验插件和工具
+  const registry = createRegistry([...builtinPlugins, ...extensions.plugins], approve); // 启动时校验插件和工具
   let turn: AbortController | undefined; // 空闲时没有正在执行的请求
   let quitArmed = false; // 空闲状态连续两次中断才退出
   const onSigint = () => { // 同时支持终端按键和进程信号
@@ -42,7 +50,7 @@ async function main() { // 支持单次提问和持续会话
       if (!input) { rl.prompt(); continue; } // 空行不发给模型
       turn = new AbortController(); // 每个问题可独立取消
       try { // 失败时保留已有历史
-        await runTurn(session, input, { registry, cfg, signal: turn.signal, write: text => process.stdout.write(text), log: console.error }); // 输出当前回答
+        await runTurn(session, input, { registry, instructions: extensions.instructions, cfg, signal: turn.signal, write: text => process.stdout.write(text), log: console.error }); // 输出当前回答
         console.log(); // 答案结束换行
       } catch (error) { // 区分单次退出与交互重试
         if (question) throw error; // 单次失败返回非零状态
