@@ -2,8 +2,8 @@ import { createInterface } from 'node:readline/promises'; // 按行读取用户�
 import { openSession } from './session.ts'; // 新建或恢复会话
 import { connectMcp, type Extensions } from './mcp.ts'; // 按本地配置启动扩展
 import { config, type Config } from './llm.ts'; // 引入接口配置和消息类型
-import { builtinPlugins } from './tools.ts'; // 启用内置工具
-import { createRegistry, serialApproval } from './registry.ts'; // 在执行前串行询问用户
+import { createAgentRegistry } from './subagent.ts'; // 建立含委派能力的工具表
+import { serialApproval } from './registry.ts'; // 在执行前串行询问用户
 import { serveStdio } from './stdio.ts'; // 切换到结构化通信模式
 import { runTurn } from './turn.ts'; // 每次提交完整的一轮对话
 
@@ -29,7 +29,7 @@ async function interactive(cfg: Config, extensions: Extensions) { // 启动终�
     const answer = await rl.question(prompt, { signal: AbortSignal.any([signal, closed.signal]) }); // 等待决定或取消
     return /^y(es)?$/i.test(answer.trim()); // 默认拒绝
   }); // 审批通道就绪
-  const registry = createRegistry([...builtinPlugins, ...extensions.plugins], approve); // 启动时校验插件和工具
+  const registry = createAgentRegistry(cfg, approve, extensions); // 启动时校验插件和工具
   let turn: AbortController | undefined; // 空闲时没有正在执行的请求
   let quitArmed = false; // 空闲状态连续两次中断才退出
   const onSigint = () => { // 同时支持终端按键和进程信号

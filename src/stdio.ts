@@ -1,8 +1,8 @@
 import type { Extensions } from './mcp.ts'; // 可选的外部工具与说明
 import { randomUUID } from 'node:crypto'; // 审批编号与请求编号独立
 import { createInterface } from 'node:readline'; // 每行解析一个协议对象
-import { createRegistry, serialApproval } from './registry.ts'; // 协议复用工具审批管线
-import { builtinPlugins } from './tools.ts'; // 提供与命令行相同的工具
+import { serialApproval } from './registry.ts'; // 协议复用工具审批管线
+import { createAgentRegistry } from './subagent.ts'; // 协议模式同样支持委派
 import { openSession } from './session.ts'; // 允许客户端指定会话
 import { runTurn, type Options } from './turn.ts'; // 复用用户轮次处理
 
@@ -28,7 +28,7 @@ export async function serveStdio({ input, output, cfg, dir, extensions }: Port) 
       pending = undefined; // 释放当前槽位
     } // 审批处理完成
   }); // 审批通道就绪
-  const registry = createRegistry([...builtinPlugins, ...extensions?.plugins ?? []], approve); // 服务使用相同的插件注册机制
+  const registry = createAgentRegistry(cfg, approve, extensions, dir); // 服务使用相同的插件注册机制
   for await (const line of lines) { // 处理问题期间继续读控制消息
     let id: Id | null = null; // 解析失败时返回空编号
     try { // 单条错误不关闭服务
