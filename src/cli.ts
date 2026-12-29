@@ -27,7 +27,7 @@ async function main() { // 支持单次提问和持续会话
       if (!input) { rl.prompt(); continue; } // 空行不发给模型
       turn = new AbortController(); // 每个问题可独立取消
       try { // 失败时保留已有历史
-        await runTurn(history, input, cfg, turn.signal, text => process.stdout.write(text)); // 输出当前回答
+        await runTurn(history, input, { cfg, signal: turn.signal, write: text => process.stdout.write(text), log: console.error }); // 输出当前回答
         console.log(); // 答案结束换行
       } catch (error) { // 区分单次退出与交互重试
         if (question) throw error; // 单次失败返回非零状态

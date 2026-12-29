@@ -13,7 +13,7 @@ test('第二轮能看到历史，取消的第三轮不进入历史', async t => 
     return req.stream ? new Response(`data: ${JSON.stringify(data)}\n\ndata: [DONE]\n\n`) : Response.json(data); // 根据配置返回
   }); // 自动还原请求函数
   const ac = new AbortController(); // 控制测试取消时机
-  const ask = (text: string) => runTurn(history, text, cfg, ac.signal, () => {}); // 静默执行提问
+  const ask = (text: string) => runTurn(history, text, { cfg, signal: ac.signal, write: () => {} }); // 静默执行提问
   await ask('我叫小明'); // 写入第一轮
   await ask('我叫什么'); // 携带第一轮消息
   ac.abort(); // 模拟用户取消
@@ -32,7 +32,7 @@ test('分片工具参数拼接后按编号回填', async t => { // 验证完整�
     const pieces = first ? [{ tool_calls: [{ ...call, function: { ...call.function, arguments: '{' } }] }, { tool_calls: [{ index: 0, function: { arguments: '}' } }] }] : [message]; // 拆成两个参数片段
     return new Response(pieces.map(delta => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`).join('') + 'data: [DONE]\n\n'); // 输出完整事件
   }); // 模型替身结束
-  await runTurn(history, '几点', { baseUrl: '', model: 'mock', apiKey: 'test' }, new AbortController().signal, () => {}); // 发起问题
+  await runTurn(history, '几点', { cfg: { baseUrl: '', model: 'mock', apiKey: 'test' }, signal: new AbortController().signal, write: () => {} }); // 发起问题
   assert.equal(history[2].tool_call_id, 't1'); // 工具编号未丢失
   assert.match(history[2].content!, /^\d{4}-/); // 确认实际执行了时间工具
   assert.equal(history[3].content, '结束'); // 成功回到模型得到最终回复
