@@ -3,10 +3,12 @@ import { openSession } from './session.ts'; // 新建或恢复会话
 import { config } from './llm.ts'; // 引入接口配置和消息类型
 import { builtinPlugins } from './tools.ts'; // 启用内置工具
 import { createRegistry, serialApproval } from './registry.ts'; // 在执行前串行询问用户
+import { serveStdio } from './stdio.ts'; // 切换到结构化通信模式
 import { runTurn } from './turn.ts'; // 每次提交完整的一轮对话
 
 async function main() { // 支持单次提问和持续会话
   const cfg = config(); // 复用同一服务配置
+  if (process.argv[2] === '--stdio') return serveStdio({ input: process.stdin, output: process.stdout, cfg }); // 协议模式不输出终端提示
   const session = openSession(process.env.SESSION_ID); // 通过环境变量指定历史会话
   console.error('[session]', session.id); // 保留供下次恢复
   const question = process.argv.slice(2).join(' ').trim(); // 有参数时只回答一次

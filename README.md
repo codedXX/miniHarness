@@ -33,3 +33,16 @@
 ## 第 7 章 · 插件、工具注册表与审批管线
 
 插件按依赖顺序注册。调用先检查工具名、JSON 和参数结构，再串行审批。终端输入 `y` 或 `yes` 同意，其他输入和非交互环境默认拒绝。审批通过的工具可并发执行，默认超时 30 秒。工具失败返回 `error:` 文本，用户取消则结束整轮。超时会发出中断信号，工具实现需配合停止。
+
+## 第 8 章 · 标准输入输出协议
+
+用 `npm start --silent -- --stdio` 启动服务，每行发送一个 JSON 对象。一次处理一个问题，等最终回复后再提下一个。
+
+| 操作 | 输入示例 |
+| --- | --- |
+| 提问 | `{"id":1,"method":"prompt","params":{"message":"现在几点？","sessionId":"demo"}}` |
+| 审批 | `{"id":2,"method":"approval","params":{"approvalId":"替换为收到的编号","outcome":"allow"}}` |
+| 取消 | `{"id":3,"method":"cancel","params":{"requestId":1}}` |
+| 退出 | `{"id":4,"method":"shutdown"}` |
+
+审批通知含工具名、参数和 `approvalId`，决定为 `allow` 或 `deny`。最终回复的 `result` 含 `sessionId` 和 `text`，失败时返回 `error`。
