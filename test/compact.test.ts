@@ -1,0 +1,34 @@
+import test from 'node:test'; // 验证摘要替换范围
+import assert from 'node:assert/strict'; // 比对历史消息
+import { dirname } from 'node:path'; // 获取临时会话目录
+import { compactHistory, estimateTokens } from '../src/compact.ts'; // 压缩实现
+import { appendEvent, readMessages, openSession } from '../src/session.ts'; // 检查重放结果
+import { testSession } from './helpers.ts'; // 使用临时日志
+
+test('压缩保留完整工具轮次，空摘要不改历史，重启不重复摘要', async t => { // 同时验证预算、配对和恢复
+  assert.equal(estimateTokens('现在几点？abc'), 6); // 对照文档示例
+  const s = testSession(t); // 新建会话
+  appendEvent(s, { type: 'user_message', content: '旧问题'.repeat(5000) }); // 超过默认触发值
+  appendEvent(s, { type: 'assistant_message', content: '旧回复', toolCalls: [] }); // 可被替换的旧轮次
+  appendEvent(s, { type: 'user_message', content: '时间' }); // 最新问题应保留
+  const call = { id: 'a', type: 'function' as const, function: { name: 'clock', arguments: '{}' } }; // 工具调用
+  appendEvent(s, { type: 'assistant_message', content: null, toolCalls: [call] }); // 保存调用
+  appendEvent(s, { type: 'tool_result', toolCallId: 'a', name: 'clock', output: '结果'.repeat(2500) }); // 预算落在工具结果中
+  appendEvent(s, { type: 'assistant_message', content: '完成', toolCalls: [] }); // 完整问答结束
+  const before = readMessages(s); // 记录原始历史
+  let summary = ''; // 首次模型返回空摘要
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => { // 摘要模型替身
+    const req = JSON.parse(String(init.body)); // 检查压缩请求
+    assert.equal(req.tools, undefined); // 压缩时不传工具
+    assert.deepEqual(req.messages.slice(0, -1), before.slice(0, 2)); // 旧轮次之后只有总结指令
+    return Response.json({ choices: [{ message: { content: summary } }] }); // 返回指定摘要
+  }); // 摘要模型就绪
+  const compact = () => compactHistory(s, { baseUrl: '', model: 'mock', apiKey: 'test' }, new AbortController().signal); // 重用请求配置
+  await compact(); // 第一次为空
+  assert.deepEqual(readMessages(s), before); // 不应破坏历史
+  summary = '旧问题已解决'; // 第二次返回有效摘要
+  await compact(); // 写入压缩事件
+  const restored = readMessages(openSession(s.id, dirname(s.file))); // 重启后重新读取
+  assert.equal(restored[0].content, '历史摘要\n' + summary); // 只保留一条摘要
+  assert.deepEqual(restored.slice(1), before.slice(2)); // 最近完整问答逐条不变
+}); // 压缩测试完成

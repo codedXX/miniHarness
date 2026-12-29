@@ -1,3 +1,4 @@
+import { compactHistory } from './compact.ts'; // 长会话在新一轮前压缩
 import { reply, type Config } from './llm.ts'; // 接收正文和工具请求
 import type { Registry } from './registry.ts'; // 调用者控制可用工具集合
 import { appendEvent, readMessages, type Session } from './session.ts'; // 同步读写事件日志
@@ -6,6 +7,8 @@ export type Options = { registry: Registry, system?: string, cfg: Config, signal
 
 export async function runTurn(session: Session, input: string, options: Options) { // 以一次用户输入为回滚单位
   options.signal.throwIfAborted(); // 已取消的输入不进入日志
+  await compactHistory(session, options.cfg, options.signal); // 压缩只影响已结束的轮次
+  options.signal.throwIfAborted(); // 等待摘要期间可能取消
   appendEvent(session, { type: 'user_message', content: input }); // 持久化本轮起点
   try { // 无论中断还是失败都要回滚
     return await runAgentLoop(session, options); // 开始多轮工具循环

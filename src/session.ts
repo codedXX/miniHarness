@@ -8,6 +8,7 @@ type Event = // 每行只记录一次变化
   | { type: 'user_message', content: string } // 用户输入
   | { type: 'assistant_message', content: string | null, toolCalls: Call[] } // 助手回复和工具请求
   | { type: 'tool_result', toolCallId: string, name: string, output: string } // 同一调用对应一条结果
+  | { type: 'compacted', shadowedMessages: number, content: string } // 摘要替代已完成的旧消息
   | { type: 'turn_cancelled' }; // 回退本轮事件
 
 export function appendEvent(session: Session, event: Event) { // 原始记录只追加
@@ -28,7 +29,9 @@ function replay(session: Session) { // 重放日志并追踪未完成的轮次
       pending.clear(); // 清空未配对记录
       active = broken = false; // 下一轮可以继续
     } else if (broken) continue; // 损坏之后只接受取消事件
-    else if (event.type === 'user_message') { // 新问题开始
+    else if (event.type === 'compacted') { // 摘要事件只在轮次之间产生
+      out.splice(0, event.shadowedMessages, { role: 'user', content: event.content }); // 保留最近的完整问答
+    } else if (event.type === 'user_message') { // 新问题开始
       if (active) { broken = true; continue; } // 禁止覆盖上一轮缺失的结果
       turnStart = out.length; // 保存回滚位置
       active = true; // 等待模型完成
