@@ -17,9 +17,13 @@ async function main() { // 支持单次提问和持续会话
 } // 应用入口结束
 
 async function interactive(cfg: Config, extensions: Extensions) { // 启动终端交互
+  const args = process.argv.slice(2); // 只识别开头的工具选项，保留问题原文
+  const specified = args[0] === '--tool'; // 仅为单次提问指定工具
+  const requiredTool = specified ? args[1] : undefined; // 普通聊天仍由模型选择
+  const question = args.slice(specified ? 2 : 0).join(' ').trim(); // 剩余参数组成问题
+  if (specified && (!requiredTool || !question || question === '/exit')) throw new Error('用法：npm start -- --tool 工具名 "问题"'); // 不把工具选择带入下一轮
   const session = openSession(process.env.SESSION_ID); // 通过环境变量指定历史会话
   console.error('[session]', session.id); // 保留供下次恢复
-  const question = process.argv.slice(2).join(' ').trim(); // 有参数时只回答一次
   const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: '你 > ' }); // 建立终端输入通道
   const closed = new AbortController(); // 终端关闭时不再等待用户输入
   rl.once('close', () => closed.abort()); // 处理输入流提前结束
@@ -51,7 +55,7 @@ async function interactive(cfg: Config, extensions: Extensions) { // 启动终�
       turn = new AbortController(); // 每个问题可独立取消
       try { // 失败时保留已有历史
         await runTurn(session, input, { // 主循环与终端输入解耦
-          registry, cfg, signal: turn.signal, instructions: extensions.instructions, // 携带当前模型和工具环境
+          registry, cfg, requiredTool, signal: turn.signal, instructions: extensions.instructions, // 携带当前模型和工具环境
           write: text => process.stdout.write(text), log: console.error, // 正文和调试信息分开输出
         }); // 等待本轮完成
         console.log(); // 答案结束换行

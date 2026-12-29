@@ -59,7 +59,8 @@ export async function serveStdio({ input, output, cfg, dir, extensions }: Port) 
         const ac = new AbortController(); // 独立管理本轮生命周期
         active = { id: msg.id, ac }; // 在启动前登记取消入口
         task = runTurn(session, params.message, { // 按当前会话调度任务
-          cfg, registry, instructions: extensions?.instructions, signal: ac.signal, write: () => {}, // 不混入终端输出
+          cfg, registry, requiredTool: params.tool, instructions: extensions?.instructions, // 工具选择仅作用于本次提问
+          signal: ac.signal, write: () => {}, // 不混入终端输出
         }).then( // 只发送最终回答
           text => { active = undefined; send({ id, result: { sessionId: session.id, text } }); }, // 返回恢复所需编号
           error => { active = undefined; send({ id, error: ac.signal.aborted ? '已取消' : String(error) }); }, // 返回结构化错误

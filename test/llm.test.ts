@@ -1,8 +1,9 @@
 import test from 'node:test'; // 使用内置测试器
 import assert from 'node:assert/strict'; // 检查消息及请求参数
 import { chat, streamChat } from '../src/llm.ts'; // 通过公开接口验证解析
+import { runTurn } from '../src/turn.ts'; // 验证错误响应不会执行工具
+import { testSession, registry, useStream, cfg } from './helpers.ts'; // 使用隔离日志和真实注册表
 
-const cfg = { baseUrl: 'https://example.invalid', apiKey: 'test', model: 'mock' }; // 不使用真实密钥
 test('普通请求不发送本地信号和流式参数', async t => { // 用本地替身捕获请求体
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => { // 拦截网络调用
     assert.deepEqual(JSON.parse(String(init.body)), { model: 'mock', messages: [], stream: false }); // 精确核对请求字段
@@ -19,6 +20,43 @@ test('流式响应支持汉字拆分、心跳和用量尾片', async t => { // �
   } }); // 响应流准备完成
   t.mock.method(globalThis, 'fetch', async () => new Response(body)); // 防止访问远端
   const chunks = await Array.fromAsync(streamChat({ messages: [] }, cfg)); // 收集所有有效事件
-  assert.equal(chunks[0].choices[0].delta.content, '你好'); // 验证字节重组
+  assert.equal(chunks[0].choices[0].delta?.content, '你好'); // 验证字节重组
   assert.equal(chunks[1].usage?.total_tokens, 3); // 用量事件未被丢弃
 }); // 流式请求检查完成
+
+for (const stream of [false, true]) { // 固定覆盖普通与流式两条解析路径
+  test(`${stream ? '流式' : '非流式'}拒绝截断、缺失和旧版调用`, async t => { // 防止残缺调用被执行
+    useStream(t, stream); // 独立覆盖对应协议
+    const session = testSession(t); // 复用同一个会话验证失败回滚
+    const execute = t.mock.method(registry, 'execute'); // 不得运行工具
+    const call = { index: 0, id: 't', type: 'function', function: { name: 'get_current_time', arguments: '{}' } }; // 看似完整的工具调用
+    const cases = [ // 结束原因与正文共同决定有效性
+      { finish_reason: 'length', message: { tool_calls: [call] }, error: /length/ }, // 被截断时即使参数能解析也不执行
+      { finish_reason: 'tool_calls', message: {}, error: /完整的工具调用/ }, // 缺少实际调用
+      { finish_reason: 'function_call', message: { function_call: call.function }, error: /旧版/ }, // 旧版结构不应变成空答案
+    ]; // 异常响应列表结束
+    for (const { finish_reason, message, error } of cases) { // 逐个模拟供应方异常
+      const data = { choices: [{ finish_reason, delta: message }] }; // 流式的实际结束片段
+      const mock = t.mock.method(globalThis, 'fetch', async () => stream // 用量尾片不能清掉结束状态
+        ? new Response(`data: ${JSON.stringify(data)}\n\ndata: {"choices":[]}\n\ndata: [DONE]\n\n`) // 流式事件序列
+        : Response.json({ choices: [{ finish_reason, message }] })); // 普通调用结构
+      await assert.rejects(runTurn(session, '时间', { cfg, registry, signal: new AbortController().signal, write: () => {} }), error); // 准确报告错误
+      assert.equal(mock.mock.callCount(), 1); // 不重试协议错误
+      mock.mock.restore(); // 允许替换下一组模拟响应
+    } // 遍历完成
+    assert.equal(execute.mock.callCount(), 0); // 不产生工具副作用
+  }); // 协议校验完成
+} // 两种模式均已覆盖
+
+test('已输出部分正文后断开连接不再重试', async t => { // 避免重复输出
+  useStream(t, true); // 强制走流式路径
+  const mock = t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({ // 发送一片正文后断开
+    start(controller) { controller.enqueue(Buffer.from('data: {"choices":[{"delta":{"content":"部分"}}]}\n\n')); }, // 首片立即可读
+    pull(controller) { controller.error(new TypeError('terminated', { cause: { code: 'ECONNRESET' } })); }, // 下一片连接重置
+  }))); // 模拟中途断流
+  let output = ''; // 累积用户看到的正文
+  const write = (text: string) => { output += text; }; // 观察输出次数
+  await assert.rejects(runTurn(testSession(t), '问题', { cfg, registry, signal: new AbortController().signal, write }), /连接中断/); // 应抛出明确错误
+  assert.equal(output, '部分'); // 正文只输出一次
+  assert.equal(mock.mock.callCount(), 1); // 没有重复发送
+}); // 断流测试结束

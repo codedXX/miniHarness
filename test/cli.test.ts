@@ -24,8 +24,9 @@ test('命令行通过 HTTP 连续启动两次并恢复中文问答', { timeout: 
   const address = server.address(); // 获取实际端口
   assert.ok(address && typeof address === 'object'); // 确认使用网络地址
   const env = { OPENAI_BASE_URL: `http://127.0.0.1:${address.port}/v1`, OPENAI_MODEL: 'mock', OPENAI_API_KEY: 'test', SESSION_ID: 'cli' }; // 只注入测试配置
-  const run = (input: string, STREAM: string) => promisify(execFile)(process.execPath, [resolve('src/cli.ts'), input], { cwd, env: { ...env, STREAM }, timeout: 6000 }); // 以新进程提问
-  assert.equal((await run('我叫小明', '1')).stdout.trim(), '我叫小明'); // 流式输出中文
-  assert.equal((await run('我是谁', '0')).stdout.trim(), '我叫小明'); // 非流式进程恢复旧历史
+  const run = (STREAM: string, ...args: string[]) => promisify(execFile)(process.execPath, [resolve('src/cli.ts'), ...args], { cwd, env: { ...env, STREAM }, timeout: 6000 }); // 以新进程提问
+  assert.equal((await run('1', '我叫小明')).stdout.trim(), '我叫小明'); // 流式输出中文
+  assert.equal((await run('0', '我是谁')).stdout.trim(), '我叫小明'); // 非流式进程恢复旧历史
   assert.deepEqual(requests, ['/v1/chat/completions 2', '/v1/chat/completions 4']); // 核对接口路径和消息数
+  await assert.rejects(run('0', '--tool', 'get_current_time', '时间'), /未按要求/); // 服务只回显文本时命令必须失败
 }); // 进程级验证完成

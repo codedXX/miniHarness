@@ -14,12 +14,14 @@ test('服务可在运行中审批、恢复会话、取消并退出', { timeout: 
   const send = (id: number, method: string, params = {}) => input.write(JSON.stringify({ id, method, params }) + '\n'); // 向服务写入指令
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => { // 当工具结果返回时才回答
     const req = JSON.parse(String(init.body)); // 读取请求
+    const expected = req.messages.length === 2 ? { type: 'function', function: { name: 'get_current_time' } } : undefined; // 后续轮次不沿用工具选择
+    assert.deepEqual(req.tool_choice, expected); // 客户端参数传到了模型请求
     const call = { index: 0, id: 't', type: 'function', function: { name: 'get_current_time', arguments: '{}' } }; // 模拟查时间
     const message = req.messages.at(-1).role === 'tool' ? { content: '完成' } : { tool_calls: [call], content: null }; // 发起审批或给出答案
     return modelResponse(req.stream, message); // 兼容两种模型响应
   }); // 完成模型配置
   const service = serveStdio({ cfg, input, output, dir: dirname(testSession(t).file) }); // 启动异步读取
-  send(1, 'prompt', { message: '时间' }); // 等待审批
+  send(1, 'prompt', { message: '时间', tool: 'get_current_time' }); // 等待审批
   const { approvalId } = await next(); // 获取一次性编号
   send(2, 'approval', { approvalId: 'bad', outcome: 'allow' }); // 发送无效编号
   assert.match((await next()).error, /审批编号/); // 保留真正待审批项

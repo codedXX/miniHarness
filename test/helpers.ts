@@ -20,3 +20,12 @@ export function modelResponse(stream: boolean, message: object, pieces: object[]
   const events = pieces.map(delta => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`); // 构造增量事件
   return new Response(events.join('') + 'data: [DONE]\n\n'); // 完整的流结束标记
 } // 模型替身响应构造完成
+
+export function useStream(t: TestContext, enabled: boolean) { // 在同一次测试中分别验证两种模型响应
+  const previous = process.env.STREAM; // 保存进程原配置
+  process.env.STREAM = enabled ? '1' : '0'; // 只改变当前用例
+  t.after(() => { // 无论测试是否通过都恢复配置
+    if (previous === undefined) delete process.env.STREAM; // 恢复环境变量缺省状态
+    else process.env.STREAM = previous; // 保留调用者的原值
+  }); // 登记清理函数
+} // 模式切换结束

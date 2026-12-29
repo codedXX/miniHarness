@@ -1,7 +1,8 @@
 import test from 'node:test'; // 验证循环的边界行为
 import assert from 'node:assert/strict'; // 检查并发与调用上限
 import { runTurn } from '../src/turn.ts'; // 通过完整一轮验证回滚
-import { cfg, modelResponse, testSession } from './helpers.ts'; // 创建隔离会话
+import { readMessages } from '../src/session.ts'; // 核对断线恢复后的会话
+import { cfg, modelResponse, testSession, registry } from './helpers.ts'; // 创建隔离会话
 import { createRegistry } from '../src/registry.ts'; // 使用可控的测试工具
 
 test('工具并发启动，循环第五次请求后停止', async t => { // 避免使用依赖机器负载的耗时判断
@@ -25,3 +26,39 @@ test('工具并发启动，循环第五次请求后停止', async t => { // 避�
   assert.equal(requests, 5); // 限制模型请求次数
   assert.equal(started, 8); // 最后一轮不再触发工具副作用
 }); // 循环测试完成
+
+function disconnect() { // 模拟实际观察到的连接重置
+  return new TypeError('fetch failed', { cause: { code: 'UND_ERR_SOCKET' } }); // 与运行时错误码一致
+} // 网络替身结束
+
+test('回填时断线只重试当前模型请求，工具只执行一次', async t => { // 不重新开始整个任务
+  const session = testSession(t); // 每次测试新建会话
+  const execute = t.mock.method(registry, 'execute'); // 跟踪工具执行
+  const name = 'get_current_time'; // 真实时间工具
+  const bodies: string[] = []; // 记录所有请求
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => { // 第二次请求模拟连接断开
+    bodies.push(String(init.body)); // 保留请求以比对重试
+    const req = JSON.parse(String(init.body)); // 按实际模式返回数据
+    if (bodies.length === 2) throw disconnect(); // 工具完成后获取答案失败
+    if (bodies.length === 3) return modelResponse(req.stream, { content: req.messages.at(-1).content }); // 重试成功
+    const call = { id: 'clock', index: 0, type: 'function', function: { name, arguments: '{}' } }; // 只要求一次工具调用
+    return modelResponse(req.stream, { tool_calls: [call] }); // 首轮工具请求
+  }); // 模拟服务就绪
+  const result = await runTurn(session, '时间', { cfg, registry, requiredTool: name, signal: new AbortController().signal, write: () => {} }); // 执行完整任务
+  assert.equal(bodies.length, 3); // 共消耗三次模型请求
+  assert.equal(bodies[1], bodies[2]); // 重试携带相同的工具结果
+  assert.equal(execute.mock.callCount(), 1); // 工具副作用不重复
+  assert.equal(readMessages(session)[2].content, result); // 最终答案仍能配对
+}); // 断线重试测试结束
+
+test('首轮重试保留指定工具，连续断线只重试一次并回滚', async t => { // 不允许无限重试
+  const session = testSession(t); // 单独记录失败轮次
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => { // 模拟持续断线
+    assert.equal(JSON.parse(String(init.body)).tool_choice.function.name, 'get_current_time'); // 不丢失工具约束
+    throw disconnect(); // 请求未完成
+  }); // 网络替身就绪
+  const options = { cfg, registry, requiredTool: 'get_current_time', signal: new AbortController().signal, write: () => {} }; // 明确指定工具
+  await assert.rejects(runTurn(session, '时间', options), /连接中断/); // 显式报告失败
+  assert.equal(fetch.mock.callCount(), 2); // 仅一次额外请求
+  assert.deepEqual(readMessages(session), []); // 失败问题不污染下一轮
+}); // 重试上限测试结束
