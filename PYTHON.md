@@ -5,3 +5,7 @@
 ## 1. 工程准备
 
 在仓库根目录使用 Python 3.12 和 uv，执行 `uv sync --locked`。用 `uv run python scripts/check_comments.py` 检查每个非空 Python 代码行的中文注释，执行 `uv run python -m unittest discover -s tests` 运行离线测试。
+
+## 2. 最小对话
+
+沿用根目录的 `.env`。首次使用且文件不存在时复制 `.env.example`，填写 `OPENAI_MODEL` 和 `OPENAI_API_KEY`，按需调整 `OPENAI_BASE_URL`。用 `uv run python -m mini_harness "你好"` 提问。默认使用 SSE，`STREAM=0` 改为普通响应。额外推理字段单独输出，不加入消息。
