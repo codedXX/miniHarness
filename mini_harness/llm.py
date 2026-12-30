@@ -38,7 +38,9 @@ async def parse_sse(lines):  # 网络字节解码和换行处理交给 HTTP 客�
 def assistant_message(message, finish, required_tool):  # 两种模式统一检查工具调用
     if finish not in (None, "stop", "tool_calls") or message.get("function_call"):  # 不接收截断或旧版调用
         raise RuntimeError(f"模型未正常完成（{finish}）")  # 禁止执行部分参数
-    calls = message.get("tool_calls") or []  # 普通回复没有工具
+    calls = message.get("tool_calls")  # 普通回复没有工具
+    if calls is None:  # 空值等价于无调用
+        calls = []  # 其他无效值由列表检查拒绝
     if not isinstance(calls, list) or finish == "tool_calls" and not calls:  # 结束原因应与内容一致
         raise RuntimeError("模型未提供完整的工具调用")  # 防止缺失工具被当成成功
     ids = set()  # 同批调用的编号必须唯一
@@ -87,7 +89,7 @@ class Model:  # HTTP 客户端由宿主管理，测试可注入离线传输
             else:  # 一次性读取普通响应
                 await response.aread()  # 等待正文
                 data = response.json()  # 解码响应
-                if data.get("error") is not None or not data.get("choices"):  # 服务可能返回空响应
+                if not isinstance(data, dict) or data.get("error") is not None or not data.get("choices"):  # 服务可能返回空响应
                     raise RuntimeError("模型响应缺少助手消息")  # 避免回显服务错误
                 choice = data["choices"][0]  # 使用第一个候选
                 message, finish = choice.get("message") or {}, choice.get("finish_reason")  # 提取助手消息
@@ -108,7 +110,7 @@ class Model:  # HTTP 客户端由宿主管理，测试可注入离线传输
                 ordered = [calls[i] for i in range(len(calls))]  # 恢复调用顺序
                 return {"content": "".join(parts), "tool_calls": ordered}, finish  # 正文与工具同时返回
             chunk = json.loads(raw)  # 解码单个数据块
-            if chunk.get("error") is not None:  # 服务可能在响应中间报告失败
+            if not isinstance(chunk, dict) or chunk.get("error") is not None:  # 服务可能在响应中间报告失败
                 raise RuntimeError("模型服务返回错误")  # 不提交未完成的回答
             if usage and chunk.get("usage"):  # 用量尾片可能没有候选
                 usage(chunk["usage"])  # 交付独立统计

@@ -75,10 +75,16 @@ async def discover(client, name, timeout_ms):  # 支持分页获取服务工具
 @asynccontextmanager  # 退出时释放已经建立的全部连接
 async def connect_mcp(file="mcp.json"):  # 缺少配置时只使用内置工具
     path = Path(file)  # 从启动目录定位配置
-    servers = json.loads(path.read_text(encoding="utf-8-sig"))["mcpServers"] if path.exists() else {}  # 读取服务表
+    data = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {"mcpServers": {}}  # 兼容带签名的 UTF-8 文件
+    if not isinstance(data, dict) or not isinstance(data.get("mcpServers"), dict):  # 检查配置入口
+        raise ValueError("MCP 配置需要 mcpServers 对象")  # 不打印可能含密钥的配置
+    servers = data["mcpServers"]  # 按名称读取各服务
     plugins, notes = [], []  # 收集插件与系统说明
-    async with AsyncExitStack() as stack:  # 即使后续服务启动失败也能关闭之前的客户端
+    stack = AsyncExitStack()  # 记录每个成功建立的连接
+    try:  # 业务异常直接向外传播，避免由 SDK 任务组重复包装
         for name, config in servers.items():  # 每个服务使用独立子进程
+            if not isinstance(config, dict) or not isinstance(config.get("command"), str) or not config["command"].strip():  # 检查启动命令
+                raise ValueError(f"MCP 服务 {name} 缺少有效的 command")  # 只报告服务名称
             command = config["command"]  # 只执行用户明确配置的程序
             params = StdioServerParameters(  # 使用 SDK 管理标准输入输出
                 command=sys.executable if command == "python" else command,  # 复用当前解释器
@@ -92,3 +98,5 @@ async def connect_mcp(file="mcp.json"):  # 缺少配置时只使用内置工具
                     notes.append(f"[MCP {name}] {info.instructions}")  # 标注来源
                 plugins.append(await discover(client, name, config.get("toolCallTimeoutMs", 5000)))  # 获取工具清单
         yield plugins, "\n".join(notes)  # 交给宿主装配
+    finally:  # 无论启动失败、正常退出或中断，都由同一任务释放资源
+        await stack.aclose()  # 按连接顺序逆序关闭客户端和子进程

@@ -30,4 +30,7 @@ def main() -> int:  # 逐文件核对全部非空物理行
 
 
 if __name__ == "__main__":  # 仅直接运行时执行检查
+    for output in (sys.stdout, sys.stderr):  # 支持 Windows 管道捕获中文
+        if not output.isatty():  # 不更改终端的原生编码
+            output.reconfigure(encoding="utf-8")  # 将重定向的中文输出编码为 UTF-8
     sys.exit(main())  # 让自动化流程获取检查结果

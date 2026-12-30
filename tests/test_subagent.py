@@ -36,14 +36,14 @@ class SubagentTests(IsolatedAsyncioTestCase):  # 验证父子上下文隔离
         tool = create_subagent_tool(self.model, self.registry, directory=self.directory, instructions="外部工具说明")  # 注入服务说明
         self.registry.register(tool)  # 委派工具只应在主循环出现
         output = []  # 收集用户实际看到的内容
+        replies = iter([DELEGATE, CLOCK, "子任务完成", "主任务完成"])  # 固定场景，防止错误委派导致无限递归
 
-        def answer(messages, *, tools, write, **options):  # 根据工具范围识别当前智能体
-            main = any(item["function"]["name"] == "subagent" for item in tools)  # 子工具表不允许递归
-            if messages[-1]["role"] != "tool":  # 每个智能体先使用工具
-                return {"role": "assistant", "content": None, "tool_calls": [DELEGATE if main else CLOCK]}  # 请求委派或时钟
-            text = "主任务完成" if main else "子任务完成"  # 区分两层回答
-            write(text)  # 模拟真实的增量输出
-            return {"role": "assistant", "content": text}  # 交给各自的会话保存
+        def answer(messages, *, write, **options):  # 按真实调用顺序返回决策
+            reply = next(replies)  # 主模型与子模型共享一个接口
+            if isinstance(reply, dict):  # 每个智能体先使用工具
+                return {"role": "assistant", "content": None, "tool_calls": [reply]}  # 请求委派或时钟
+            write(reply)  # 模拟真实的增量输出
+            return {"role": "assistant", "content": reply}  # 交给各自的会话保存
 
         self.model.chat.side_effect = answer  # 接入本地模型
         await run_turn(self.model, self.parent, "只供主会话", self.registry, write=output.append)  # 发起委派
@@ -56,8 +56,11 @@ class SubagentTests(IsolatedAsyncioTestCase):  # 验证父子上下文隔离
         self.assertEqual(final.args[0][-1], {"role": "tool", "tool_call_id": "subagent", "content": "子任务完成"})  # 只回传最终答案
         self.assertEqual([item.args[0] for item in self.ask.await_args_list], [DELEGATE, CLOCK])  # 子调用不能绕过审批
         self.assertEqual(output, ["主任务完成"])  # 终端没有子任务输出
-        self.assertEqual(read_messages(self.child_session()), finish.args[0][1:] + [{"role": "assistant", "content": "子任务完成"}])  # 独立子日志
-        self.assertEqual([m["content"] for m in read_messages(self.parent)], ["只供主会话", None, "子任务完成", "主任务完成"])  # 主日志不含时钟结果
+        child_messages = read_messages(self.child_session())  # 检查独立的子日志
+        self.assertEqual(child_messages[:-1], finish.args[0][1:])  # 只有子会话保留时钟结果
+        self.assertEqual(child_messages[-1]["content"], "子任务完成")  # 最终答案正常落盘
+        parent_text = [m["content"] for m in read_messages(self.parent)]  # 主日志只记录委派与返回值
+        self.assertEqual(parent_text, ["只供主会话", None, "子任务完成", "主任务完成"])  # 不含时钟结果
 
     async def test_child_budget_rolls_back(self):  # 独立限制子任务轮数
         tool = create_subagent_tool(self.model, self.registry, directory=self.directory, max_rounds=1)  # 只允许一次请求

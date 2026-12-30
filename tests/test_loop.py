@@ -2,7 +2,7 @@ import asyncio  # 通过事件验证并行调用
 from tempfile import TemporaryDirectory  # 每个测试单独保存会话文件
 from types import SimpleNamespace  # 仅模拟主循环需要的接口
 from unittest import IsolatedAsyncioTestCase  # 每项测试独立运行
-from unittest.mock import AsyncMock  # 检查模型与工具的实际调用次数
+from unittest.mock import AsyncMock, patch  # 检查模型与工具的实际调用次数
 
 import httpx  # 模拟模型回填时的连接断开
 
@@ -70,3 +70,40 @@ class LoopTests(IsolatedAsyncioTestCase):  # 不访问真实模型或执行外�
         tail = [event["type"] for event in read_events(self.session)[-2:]]  # 核对日志中保留的失败原因
         self.assertEqual(tail, ["max_rounds_reached", "turn_cancelled"])  # 记录超限后再撤销本轮
         self.assertEqual(read_messages(self.session), previous)  # 重放时仅保留之前的完整问答
+
+    async def test_invalid_tool_does_not_compact(self):  # 无效工具不应产生摘要请求或历史事件
+        with patch("mini_harness.loop.compact_history") as compact:  # 跟踪可能产生模型费用的阶段
+            with self.assertRaisesRegex(ValueError, "未注册"):  # 入口立即拒绝未知名称
+                await run_turn(self.model, self.session, "问题", self.registry, required_tool="missing")  # 指定不存在的工具
+            compact.assert_not_awaited()  # 不能提前触发摘要
+        self.assertEqual(read_events(self.session), [])  # 未写入问题或取消事件
+
+    async def test_one_cancel_stops_pending_siblings(self):  # 一项审批中断应结束同一批调用
+        started = []  # 尚未开始的工具不得再申请审批
+
+        async def execute(call):  # 让首个调用立即中止
+            started.append(call["id"])  # 观察实际执行顺序
+            if call["id"] == "a":  # 模拟审批期间按下 Ctrl-C
+                raise asyncio.CancelledError  # 用户取消
+            return "不应执行"  # 其余调用应被取消
+
+        self.registry.execute.side_effect = execute  # 接入受控审批
+        self.model.chat.return_value = request("a", "b")  # 同时发起两次调用
+        task = asyncio.create_task(run_turn(self.model, self.session, "查询", self.registry))  # 独立用户任务
+        with self.assertRaises(asyncio.CancelledError):  # 保留取消信号
+            await task  # 等待回滚
+        self.assertEqual(started, ["a"])  # 第二次调用未执行
+        self.assertEqual(read_messages(self.session), [])  # 残轮已经撤销
+
+    async def test_emitted_text_disables_retry(self):  # 已经输出正文不能再次请求
+        async def partial(messages, *, write, **options):  # 模拟发送部分内容后断线
+            write("部分回答")  # 用户已经看到文本
+            raise httpx.ReadError("断线")  # 本轮不再重试
+
+        self.model.chat.side_effect = partial  # 注入可控中断
+        output = []  # 记录终端输出
+        with self.assertRaisesRegex(RuntimeError, "连接中断"):  # 请求失败
+            await run_turn(self.model, self.session, "问题", self.registry, write=output.append)  # 正常输出路径
+        self.model.chat.assert_awaited_once()  # 不重复请求
+        self.assertEqual(output, ["部分回答"])  # 只输出一次
+        self.assertEqual(read_messages(self.session), [])  # 半轮不进入历史

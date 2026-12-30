@@ -2,6 +2,17 @@
 
 本分支按照 xiangxxia《从0到1手搓一个 Agent Harness》的章节，将核心流程翻译成 Python。Python 代码在 `mini_harness/`，对应的 TypeScript 代码仍在 `src/`，两个入口独立运行。
 
+## 快速启动
+
+在项目根目录执行以下命令。已有的 `.env` 可以直接使用，不要覆盖。
+
+```powershell
+uv sync --locked  # 安装锁文件中记录的依赖
+uv run python -m mini_harness --repl  # 进入交互式问答
+```
+
+按 Ctrl-C 中断请求，输入 `/exit` 退出。运行模型请求可能产生费用。工具参数和结果会出现在调试日志及会话文件中，避免在其中放入密钥。
+
 ## 1. 工程准备
 
 在仓库根目录使用 Python 3.12 和 uv，执行 `uv sync --locked`。用 `uv run python scripts/check_comments.py` 检查每个非空 Python 代码行的中文注释，执行 `uv run python -m unittest discover -s tests` 运行离线测试。
@@ -55,3 +66,30 @@
 ## 11. 子智能体
 
 使用 `uv run python -m mini_harness --tool subagent "请委派计算 1+1，只返回子任务的数字答案"`。子智能体有独立的系统提示、会话文件和工具注册表。它继承外部工具及审批规则，不能递归委派。主会话只接收最终文本。
+
+## 12. 阅读与验收
+
+从一次“现在几点”追踪完整过程。可以在 VS Code 中选择仓库的 `.venv` 解释器，按下表中的函数设置断点。用 `uv run python -m mini_harness --tool get_current_time "现在几点？"` 触发调用，看到审批提示时输入 `y`。
+
+| 顺序 | Python 源码 | 重点观察 |
+| --- | --- | --- |
+| 1 | [入口与交互](mini_harness/__main__.py) · [repl](mini_harness/repl.py) | 命令行参数、配置和取消边界 |
+| 2 | [run_turn、run_agent_loop](mini_harness/loop.py) | 先核对指定工具，再处理历史，观察 `round_no` 与 `messages` |
+| 3 | [Model.chat、parse_sse](mini_harness/llm.py) | 检查 `tool_choice`、流式增量和 `tool_calls` |
+| 4 | [插件](mini_harness/plugins.py) · [注册表](mini_harness/registry.py) · [五步管线](mini_harness/pipeline.py) | 观察 `ctx.name`、`ctx.args` 及审批结果 |
+| 5 | [内置工具](mini_harness/tools.py) · [事件重放](mini_harness/session.py) | 检查工具结果的 `tool_call_id` 与原调用是否一致 |
+| 6 | [外部协议](mini_harness/stdio.py) · [审批通道](mini_harness/approvals.py) | 通过外部客户端控制提问、审批和取消 |
+| 7 | [上下文压缩](mini_harness/compact.py) | 对照保留预算与切点，确认没有孤立的工具结果 |
+| 8 | [MCP 客户端](mini_harness/mcp.py) · [MCP 示例服务](scripts/mcp_server.py) | 观察服务握手、工具发现和进程间调用 |
+| 9 | [委派工具](mini_harness/subagent.py) | 对比主子会话编号、工具清单和最终答案 |
+
+### 离线验收
+
+```powershell
+uv run python scripts/check_comments.py  # 检查项目自有 Python 源码、脚本与测试
+uv run python -X utf8 -m unittest discover -s tests  # 执行全部离线测试
+uv run python -X utf8 -m unittest tests.test_loop  # 单独复现并行、断线和轮次限制
+uv run python -X utf8 -m unittest tests.test_mcp  # 真实启动 Python 示例子进程
+```
+
+测试使用独立临时会话、模拟模型和回环 HTTP 服务，无需真实 API 密钥。审批中断会取消尚未完成的并行工具，已产生的外部副作用仍然存在。示例适合本地单用户学习，没有执行沙箱或跨会话长期记忆。

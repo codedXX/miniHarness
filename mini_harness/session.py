@@ -25,7 +25,7 @@ def read_events(session, recover=False):  # 正常读取不修改历史
         tail = raw.rsplit(b"\n", 1)[-1]  # 仅尝试修复尾部
         try:  # 完整 JSON 可能只缺行尾换行
             json.loads(tail)  # 核对 UTF-8 和 JSON
-        except (ValueError, UnicodeError):  # 保存无法解析的残片
+        except ValueError:  # 保存无法解析的残片
             session.path.with_suffix(f".jsonl.partial-{uuid4()}").write_bytes(tail)  # 先备份再截断
             raw = raw[:-len(tail)]  # 保留完整前缀
             with session.path.open("r+b") as log:  # 不重写已有事件

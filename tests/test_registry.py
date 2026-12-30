@@ -14,7 +14,7 @@ class RegistryTests(unittest.IsolatedAsyncioTestCase):  # 验证工具系统的�
     async def test_validation_and_timeout(self):  # 校验应在审批前完成
         ask = AsyncMock(side_effect=[False, True])  # 先拒绝再同意
         registry = Registry([sleep_ms], approval=ask, timeout_ms=10)  # 缩短测试时限
-        for bad in ["[]", "{", '{"ms":-1}']:  # 非对象、语法错误和结构错误
+        for bad in ["[]", "{", '{"ms":-1}', '{"ms":NaN}', '{"ms":Infinity}']:  # 非对象、语法错误和结构错误
             self.assertTrue((await registry.execute(call(bad))).startswith("error:"))  # 仅回填错误
         ask.assert_not_called()  # 非法输入不得申请审批
         self.assertIn("拒绝", await registry.execute(call('{"ms":500}')))  # 第一次审批未同意

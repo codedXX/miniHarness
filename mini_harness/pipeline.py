@@ -20,9 +20,13 @@ async def lookup_step(ctx, registry):  # 第一步按名称查找
         raise ValueError(f"未知工具 {ctx.name}，可用工具 {', '.join(registry.by_name)}")  # 阻止后续步骤
 
 
+def reject_constant(value):  # Python 默认接受 JSON 规范以外的特殊浮点值
+    raise ValueError(f"非法 JSON 数值 {value}")  # 禁止 NaN 和无穷大到达工具
+
+
 async def parse_step(ctx, registry):  # 第二步解析参数
     raw = ctx.call["function"]["arguments"]  # 原始参数仍保留用于审批
-    ctx.args = json.loads(raw.strip() or "{}")  # 兼容空字符串表示无参
+    ctx.args = json.loads(raw.strip() or "{}", parse_constant=reject_constant)  # 兼容空字符串表示无参
     if not isinstance(ctx.args, dict):  # 工具输入必须是对象
         raise ValueError("工具参数必须是 JSON 对象")  # 拒绝数组和空值
 

@@ -42,7 +42,7 @@ async def main():  # 模块命令行入口
     question = " ".join(args.question).strip()  # 还原问题文本
     if args.stdio and (args.repl or args.tool or question):  # 协议模式由请求帧提供问题和工具
         parser.error("--stdio 不能与交互或单次问题混用")  # 拒绝互斥参数
-    if args.tool and not question:  # 只在单次提问时强制使用工具
+    if args.tool is not None and (not args.tool or not question or question == "/exit"):  # 只在单次提问时强制使用工具
         parser.error("--tool 需要同时指定问题")  # 避免污染多轮对话
     if args.repl and question:  # 交互模式从终端读取问题
         parser.error("--repl 不能同时指定单次问题")  # 避免忽略位置参数
@@ -73,9 +73,12 @@ async def main():  # 模块命令行入口
 
 
 if __name__ == "__main__":  # 作为模块启动
+    for channel in (sys.stdin, sys.stdout, sys.stderr):  # 终端和管道统一使用 UTF-8
+        if not channel.isatty():  # 保留交互终端自己的控制台编码
+            channel.reconfigure(encoding="utf-8")  # 避免 Windows 管道中的中文乱码
     try:  # 错误由最外层统一呈现
         asyncio.run(main())  # 开启事件循环
     except (KeyboardInterrupt, asyncio.CancelledError):  # 允许用户中止请求
         sys.exit("已取消")  # 避免输出调用栈
-    except (ValueError, RuntimeError, httpx.HTTPError) as error:  # 配置和服务错误
+    except (ValueError, RuntimeError, OSError, httpx.HTTPError) as error:  # 配置和服务错误
         sys.exit(str(error))  # 告知终端运行失败

@@ -37,3 +37,13 @@ class McpTests(unittest.IsolatedAsyncioTestCase):  # 启动真实本地子进程
             with self.assertRaises(asyncio.CancelledError):  # 用户取消需要向上传播
                 await task  # 等待通知结束
             self.assertEqual(await call("echo", text="继续"), "echo:继续")  # 不影响后续请求
+
+    async def test_preserve_user_error(self):  # 验证子进程退出时不包装业务错误
+        folder = self.enterContext(tempfile.TemporaryDirectory())  # 避免读取用户的服务配置
+        file = Path(folder) / "mcp.json"  # 仅配置受控演示服务
+        server = Path(__file__).resolve().parents[1] / "scripts" / "mcp_server.py"  # 使用演示程序绝对路径
+        demo = {"command": "python", "args": [str(server)]}  # 在虚拟环境运行
+        file.write_text(json.dumps({"mcpServers": {"demo": demo}}), encoding="utf-8")  # 临时配置
+        with self.assertRaisesRegex(ValueError, "指定工具未注册"):  # 应保留原错误类型和消息
+            async with connect_mcp(file):  # 确保已经建立连接
+                raise ValueError("指定工具未注册")  # 模拟宿主请求失败
