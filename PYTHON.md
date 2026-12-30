@@ -9,3 +9,7 @@
 ## 2. 最小对话
 
 沿用根目录的 `.env`。首次使用且文件不存在时复制 `.env.example`，填写 `OPENAI_MODEL` 和 `OPENAI_API_KEY`，按需调整 `OPENAI_BASE_URL`。用 `uv run python -m mini_harness "你好"` 提问。默认使用 SSE，`STREAM=0` 改为普通响应。额外推理字段单独输出，不加入消息。
+
+## 3. 多轮上下文
+
+执行 `uv run python -m mini_harness --repl` 或省略参数。输入 `/exit` 退出。请求期间按 Ctrl-C 取消当前提问，空闲时连续按两次退出。
