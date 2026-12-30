@@ -1,0 +1,13 @@
+[project] # Python 分支独立运行，无需 Node.js
+name = "mini-harness" # 项目名称
+version = "0.1.0" # 初始版本
+requires-python = ">=3.12" # 使用现代异步接口
+dependencies = [ # 各模块直接使用的依赖
+    "httpx>=0.27,<1", # 异步 HTTP 和流式请求
+    "python-dotenv>=1,<2", # 读取现有环境配置
+    "jsonschema>=4,<5", # 验证工具参数
+    "mcp>=1.10,<2", # 标准输入输出协议客户端
+] # 依赖结束
+
+[tool.uv] # 直接从仓库运行
+package = false # 不额外构建安装包

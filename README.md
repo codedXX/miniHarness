@@ -1,5 +1,7 @@
 # miniHarness
 
+本分支包含独立的 [Python 版与运行指南](PYTHON.md)。下文保留 TypeScript 版的对照说明。
+
 参考 xiangxxia 的《从0到1手搓一个 Agent Harness》，用 TypeScript 和 Node.js 24 逐章实现一个命令行智能体。模型决定是否需要工具，程序负责执行、保存结果和控制循环。
 
 ## 第 1 章 · 工程准备
