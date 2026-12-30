@@ -1,6 +1,7 @@
 import argparse  # 解析启动参数
 import asyncio  # 运行异步对话
 import os  # 可通过环境变量恢复历史会话
+import signal  # 审批时允许键盘取消
 import sys  # 读取命令行并区分输出通道
 
 import httpx  # 管理模型连接池
@@ -8,9 +9,25 @@ import httpx  # 管理模型连接池
 from .llm import Config, Model  # 加载兼容服务配置
 from .loop import run_turn  # 一次提问的完整循环
 from .session import open_session  # 使用 JSONL 作为历史来源
-from .registry import Registry  # 统一工具入口
-from .tools import get_current_time, sleep_ms  # 内置工具
+from .registry import Registry, serial_approval  # 审批决定逐项获取
+from .plugins import PluginContainer, builtin_plugins  # 内置工具由插件统一注册
 from .repl import repl  # 多轮输入和取消控制
+
+
+async def approve(call):  # 用户批准后才能实际执行工具
+    if not sys.stdin.isatty():  # 脚本输入不能替用户作出批准
+        return False  # 默认拒绝
+    fn = call["function"]  # 展示原始参数
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)  # 允许打断终端输入
+    try:  # 审批回答只认明确同意
+        answer = input(f"允许执行 {fn['name']}({fn['arguments']})？[y/N] ")  # 默认拒绝
+        return answer.strip().lower() in ("y", "yes")  # 其他内容不放行
+    except EOFError:  # 用户关闭输入
+        return False  # 无法确认时拒绝执行
+    except KeyboardInterrupt:  # 取消审批等同取消本轮
+        raise asyncio.CancelledError from None  # 交给会话层回滚
+    finally:  # 不影响运行中的下一次请求
+        signal.signal(signal.SIGINT, previous)  # 恢复当前任务的中断处理器
 
 
 async def main():  # 模块命令行入口
@@ -28,7 +45,11 @@ async def main():  # 模块命令行入口
         model = Model(http, Config.load())  # 连接用户指定的模型
         session = open_session(os.getenv("SESSION_ID"))  # 省略编号时创建新会话
         print("[session]", session.id, file=sys.stderr)  # 显示可恢复编号
-        registry = Registry([get_current_time, sleep_ms])  # 启动时装配工具
+        registry = Registry(approval=serial_approval(approve))  # 只在交互终端中申请批准
+        container = PluginContainer(builtin_plugins, registry)  # 建立插件容器
+        container.start()  # 按依赖顺序注册所有工具
+        print("[plugins]", ", ".join(container.names), file=sys.stderr)  # 展示启动顺序
+        print("[tools]", ", ".join(registry.by_name), file=sys.stderr)  # 展示模型可用工具
 
         async def ask(text):  # 仅在回答完整后保存本轮
             if not question:  # 单次问答保持纯文本输出

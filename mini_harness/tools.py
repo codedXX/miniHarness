@@ -10,6 +10,7 @@ class Tool:  # 模型只能看到声明，执行函数留在本地
     description: str  # 工具用途
     parameters: dict  # 输入参数的 JSON Schema
     run: Callable[[dict], Awaitable[str]]  # 工具返回交给模型的文本
+    timeout_ms: int | None = None  # 可选单个工具的执行上限
 
     def wire(self):  # 转换为兼容接口的函数声明
         spec = {"name": self.name, "description": self.description, "parameters": self.parameters}  # 只取公开字段
@@ -28,8 +29,6 @@ get_current_time = Tool(  # 第一个内置工具
 
 async def wait_ms(args):  # 等待期间其他工具可以并行工作
     ms = args["ms"]  # 读取毫秒数
-    if not 0 <= ms <= 30000:  # 限制等待时间
-        raise ValueError("等待时间超出范围")  # 拒绝无效等待
     await asyncio.sleep(ms / 1000)  # 转换为秒
     return str(ms)  # 返回等待时长
 
