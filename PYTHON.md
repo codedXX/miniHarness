@@ -13,3 +13,7 @@
 ## 3. 多轮上下文
 
 执行 `uv run python -m mini_harness --repl` 或省略参数。输入 `/exit` 退出。请求期间按 Ctrl-C 取消当前提问，空闲时连续按两次退出。
+
+## 4. 工具调用
+
+运行 `uv run python -m mini_harness --tool get_current_time "现在几点？"`。`--tool` 要求第一个有效响应调用指定工具一次。普通提问允许模型自行选择。流式工具按序号合并，再按调用编号匹配结果。
