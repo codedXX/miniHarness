@@ -29,3 +29,15 @@
 ## 7. 工具系统
 
 插件按依赖顺序装配，执行管线依次完成名称查找、JSON 解析、结构验证、用户审批和限时执行。交互终端输入 `y` 或 `yes` 放行，其他输入默认拒绝。审批通过后默认超时 30 秒。异步工具需要响应取消，取消无法撤销已经发生的副作用。
+
+## 8. 标准输入输出协议
+
+用 `uv run python -m mini_harness --stdio` 启动服务，每行一条 UTF-8 JSON 消息。客户端可以沿用 [TypeScript 协议示例](README.md#第-8-章--标准输入输出协议)。同时只运行一个提问，等待工具时仍可发送控制帧。
+
+```json
+{"id":1,"method":"prompt","params":{"message":"现在几点？","sessionId":"demo","tool":"get_current_time"}}
+{"id":2,"method":"approval","params":{"approvalId":"使用实际收到的编号","outcome":"allow"}}
+{"id":3,"method":"shutdown"}
+```
+
+收到审批通知后才发送决定，等待最终回答后再关闭。若需主动中止，用 `{"id":4,"method":"cancel","params":{"requestId":1}}` 取消原提问。

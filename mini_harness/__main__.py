@@ -11,6 +11,7 @@ from .loop import run_turn  # 一次提问的完整循环
 from .session import open_session  # 使用 JSONL 作为历史来源
 from .registry import Registry, serial_approval  # 审批决定逐项获取
 from .plugins import PluginContainer, builtin_plugins  # 内置工具由插件统一注册
+from .stdio import ApprovalChannel, serve_stdio, stdin_lines, send_json  # 按行收发外部协议
 from .repl import repl  # 多轮输入和取消控制
 
 
@@ -32,22 +33,28 @@ async def approve(call):  # 用户批准后才能实际执行工具
 
 async def main():  # 模块命令行入口
     parser = argparse.ArgumentParser(prog="mini_harness")  # 提供命令行帮助
+    parser.add_argument("--stdio", action="store_true", help="启用标准输入输出协议")  # 用于外部客户端
     parser.add_argument("--repl", action="store_true", help="进入交互模式")  # 兼容原文入口
     parser.add_argument("--tool", help="指定首轮工具")  # 可选工具约束
     parser.add_argument("question", nargs="*", help="单次提问")  # 未指定问题时进入交互
     args = parser.parse_args()  # 先处理帮助再加载模型配置
     question = " ".join(args.question).strip()  # 还原问题文本
+    if args.stdio and (args.repl or args.tool or question):  # 协议模式由请求帧提供问题和工具
+        parser.error("--stdio 不能与交互或单次问题混用")  # 拒绝互斥参数
     if args.tool and not question:  # 只在单次提问时强制使用工具
         parser.error("--tool 需要同时指定问题")  # 避免污染多轮对话
     if args.repl and question:  # 交互模式从终端读取问题
         parser.error("--repl 不能同时指定单次问题")  # 避免忽略位置参数
     async with httpx.AsyncClient(timeout=90) as http:  # 在退出时释放连接
         model = Model(http, Config.load())  # 连接用户指定的模型
-        session = open_session(os.getenv("SESSION_ID"))  # 省略编号时创建新会话
-        print("[session]", session.id, file=sys.stderr)  # 显示可恢复编号
-        registry = Registry(approval=serial_approval(approve))  # 只在交互终端中申请批准
+        approvals = ApprovalChannel()  # 协议入口与工具表共享审批通道
+        registry = Registry(approval=serial_approval(approvals.ask if args.stdio else approve))  # 分别适配两种输入
         container = PluginContainer(builtin_plugins, registry)  # 建立插件容器
         container.start()  # 按依赖顺序注册所有工具
+        if args.stdio:  # 服务模式不启动交互循环
+            return await serve_stdio(model, registry, approvals, stdin_lines(), send_json)  # 只输出协议帧
+        session = open_session(os.getenv("SESSION_ID"))  # 省略编号时创建新会话
+        print("[session]", session.id, file=sys.stderr)  # 显示可恢复编号
         print("[plugins]", ", ".join(container.names), file=sys.stderr)  # 展示启动顺序
         print("[tools]", ", ".join(registry.by_name), file=sys.stderr)  # 展示模型可用工具
 
