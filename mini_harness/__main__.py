@@ -10,8 +10,8 @@ from .llm import Config, Model  # 加载兼容服务配置
 from .mcp import connect_mcp  # 外部工具连接与资源释放
 from .loop import DEFAULT_SYSTEM, run_turn  # 一次提问的完整循环
 from .session import open_session  # 使用 JSONL 作为历史来源
-from .registry import Registry, serial_approval  # 审批决定逐项获取
-from .plugins import PluginContainer, builtin_plugins  # 内置工具由插件统一注册
+from .registry import serial_approval  # 审批决定逐项获取
+from .subagent import create_agent  # 统一装配主智能体和委派能力
 from .stdio import ApprovalChannel, serve_stdio, stdin_lines, send_json  # 按行收发外部协议
 from .repl import repl  # 多轮输入和取消控制
 
@@ -51,14 +51,13 @@ async def main():  # 模块命令行入口
         model = Model(http, config)  # 复用连接池
         system = "\n".join(filter(None, [DEFAULT_SYSTEM, notes]))  # 将外部工具说明加入系统提示
         approvals = ApprovalChannel()  # 协议入口与工具表共享审批通道
-        registry = Registry(approval=serial_approval(approvals.ask if args.stdio else approve))  # 分别适配两种输入
-        container = PluginContainer([*builtin_plugins, *plugins], registry)  # 建立插件容器
-        container.start()  # 按依赖顺序注册所有工具
+        approval = serial_approval(approvals.ask if args.stdio else approve)  # 主子任务共用同一审批队列
+        registry, names = create_agent(model, approval, plugins, notes)  # 启动内置和外部插件
         if args.stdio:  # 服务模式不启动交互循环
             return await serve_stdio(model, registry, approvals, stdin_lines(), send_json, system=system)  # 只输出协议帧
         session = open_session(os.getenv("SESSION_ID"))  # 省略编号时创建新会话
         print("[session]", session.id, file=sys.stderr)  # 显示可恢复编号
-        print("[plugins]", ", ".join(container.names), file=sys.stderr)  # 展示启动顺序
+        print("[plugins]", ", ".join(names), file=sys.stderr)  # 展示启动顺序
         print("[tools]", ", ".join(registry.by_name), file=sys.stderr)  # 展示模型可用工具
 
         async def ask(text):  # 仅在回答完整后保存本轮

@@ -51,3 +51,7 @@
 如未创建 `mcp.json`，可执行 `Copy-Item mcp.python.example.json mcp.json` 启用 Python 演示服务。启动命令 `python` 会使用当前虚拟环境解释器。仅使用信任的配置，服务在工具审批前就会启动。
 
 使用 `uv run python -m mini_harness --tool mcp__demo__echo "回传你好"` 观察回声。`mcp__demo__boom` 自报失败，`mcp__demo__slow` 可测试超时与取消。客户端用 MCP SDK 处理握手与工具发现，演示服务通过标准流逐行处理 JSON-RPC。
+
+## 11. 子智能体
+
+使用 `uv run python -m mini_harness --tool subagent "请委派计算 1+1，只返回子任务的数字答案"`。子智能体有独立的系统提示、会话文件和工具注册表。它继承外部工具及审批规则，不能递归委派。主会话只接收最终文本。
