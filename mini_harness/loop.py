@@ -2,21 +2,22 @@ import asyncio  # 并发执行同一轮的工具
 
 import httpx  # 区分连接中断和协议错误
 
+from .session import append_event, read_messages  # 从会话读取历史并追加结果
+
 DEFAULT_SYSTEM = "You are a helpful assistant."  # 原文默认角色
 
 
-async def run_turn(model, history, text, registry, **options):  # 一次用户输入作为提交单位
-    start = len(history)  # 保存取消时的恢复位置
-    history.append({"role": "user", "content": text})  # 先加入用户问题
+async def run_turn(model, session, text, registry, **options):  # 一次用户输入作为提交单位
+    append_event(session, "user_message", content=text)  # 记录本轮提问
     try:  # 成功时保留完整问答
-        return await run_agent_loop(model, history, registry, **options)  # 交给核心循环
+        return await run_agent_loop(model, session, registry, **options)  # 交给核心循环
     except (Exception, asyncio.CancelledError):  # 中断或失败都要移除残轮
-        del history[start:]  # 恢复上一次完整问答
+        append_event(session, "turn_cancelled")  # 重放时撤销失败轮次
         raise  # 由调用者处理错误
 
 
 async def run_agent_loop(  # 每轮根据模型的响应决定下一步
-    model, history, registry, *, system=DEFAULT_SYSTEM, required_tool=None,  # 模型、历史和工具
+    model, session, registry, *, system=DEFAULT_SYSTEM, required_tool=None,  # 模型、历史和工具
     max_rounds=5, write=None, reasoning=None, log=None,  # 轮次上限与输出通道
 ):  # 仅返回最终文本
     tools = registry.tools  # 固定本轮工具清单
@@ -33,7 +34,7 @@ async def run_agent_loop(  # 每轮根据模型的响应决定下一步
     for round_no in range(1, max_rounds + 1):  # 包含断线重试的总请求预算
         if log:  # 仅在需要时显示轮次
             log(f"[round {round_no}/{max_rounds}]")  # 便于定位请求顺序
-        messages = [{"role": "system", "content": system}, *history]  # 每次都加入最新历史
+        messages = [{"role": "system", "content": system}, *read_messages(session)]  # 每次都加入最新历史
         emitted = False  # 只检查当前请求的正文
         try:  # 自动重试只覆盖模型调用
             answer = await model.chat(messages, tools=tools, required_tool=required_tool, write=on_text, reasoning=reasoning)  # 请求下一步
@@ -45,8 +46,8 @@ async def run_agent_loop(  # 每轮根据模型的响应决定下一步
                 log("[retry] 模型连接中断，重试当前请求")  # 不会重放工具
             continue  # 用同样的历史和首轮约束再次请求
         required_tool = None  # 有效响应后恢复自动选择
-        history.append(answer)  # 保存模型声明
-        calls = answer.get("tool_calls", [])  # 一条回答可以要求多个工具
+        calls = answer.get("tool_calls", [])  # 一批工具共享同一轮模型决策
+        append_event(session, "assistant_message", content=answer["content"], toolCalls=calls)  # 记录调用声明
         if not calls:  # 无工具则交付最终文本
             return answer["content"]  # 返回本轮回答
         if round_no == max_rounds:  # 最后一轮无法再次回填
@@ -56,5 +57,6 @@ async def run_agent_loop(  # 每轮根据模型的响应决定下一步
             fn = call["function"]  # 工具元数据
             if log:  # 记录工具输出
                 log(f"[tool] {fn['name']}({fn['arguments']}) → {output}")  # 与原文日志一致
-            history.append({"role": "tool", "tool_call_id": call["id"], "content": output})  # 回填模型
+            append_event(session, "tool_result", toolCallId=call["id"], name=fn["name"], output=output)  # 按编号回填
+    append_event(session, "max_rounds_reached")  # 记录停止原因
     raise RuntimeError("已达到模型请求轮次上限")  # 由外层撤销未完成的问答

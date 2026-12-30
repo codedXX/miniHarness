@@ -1,11 +1,13 @@
 import argparse  # 解析启动参数
 import asyncio  # 运行异步对话
+import os  # 可通过环境变量恢复历史会话
 import sys  # 读取命令行并区分输出通道
 
 import httpx  # 管理模型连接池
 
 from .llm import Config, Model  # 加载兼容服务配置
 from .loop import run_turn  # 一次提问的完整循环
+from .session import open_session  # 使用 JSONL 作为历史来源
 from .registry import Registry  # 统一工具入口
 from .tools import get_current_time, sleep_ms  # 内置工具
 from .repl import repl  # 多轮输入和取消控制
@@ -24,14 +26,15 @@ async def main():  # 模块命令行入口
         parser.error("--repl 不能同时指定单次问题")  # 避免忽略位置参数
     async with httpx.AsyncClient(timeout=90) as http:  # 在退出时释放连接
         model = Model(http, Config.load())  # 连接用户指定的模型
-        messages = []  # 只保留对话历史
+        session = open_session(os.getenv("SESSION_ID"))  # 省略编号时创建新会话
+        print("[session]", session.id, file=sys.stderr)  # 显示可恢复编号
         registry = Registry([get_current_time, sleep_ms])  # 启动时装配工具
 
         async def ask(text):  # 仅在回答完整后保存本轮
             if not question:  # 单次问答保持纯文本输出
                 print("助手 > ", end="", flush=True)  # 交互时显示角色
             await run_turn(  # 模型自主决定是否继续调用工具
-                model, messages, text, registry, required_tool=args.tool,  # 指定工具只用于首个有效请求
+                model, session, text, registry, required_tool=args.tool,  # 指定工具只用于首个有效请求
                 write=lambda part: print(part, end="", flush=True), reasoning=sys.stderr.write,  # 正文与附加信息分开
                 log=lambda line: print(line, file=sys.stderr),  # 调试日志不混入回答
             )  # 本轮对话结束
