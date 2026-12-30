@@ -45,3 +45,9 @@
 ## 9. 上下文压缩
 
 历史开销超过 `COMPACT_THRESHOLD`（默认 12000）时，通过一次额外的非流式模型请求总结旧消息，`COMPACT_KEEP`（默认 4000）控制原文保留预算。压缩不附带工具声明，最近一次完整问答始终保留。估算值不等于真实词元用量。
+
+## 10. MCP 工具
+
+如未创建 `mcp.json`，可执行 `Copy-Item mcp.python.example.json mcp.json` 启用 Python 演示服务。启动命令 `python` 会使用当前虚拟环境解释器。仅使用信任的配置，服务在工具审批前就会启动。
+
+使用 `uv run python -m mini_harness --tool mcp__demo__echo "回传你好"` 观察回声。`mcp__demo__boom` 自报失败，`mcp__demo__slow` 可测试超时与取消。客户端用 MCP SDK 处理握手与工具发现，演示服务通过标准流逐行处理 JSON-RPC。

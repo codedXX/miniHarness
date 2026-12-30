@@ -7,7 +7,8 @@ import sys  # 读取命令行并区分输出通道
 import httpx  # 管理模型连接池
 
 from .llm import Config, Model  # 加载兼容服务配置
-from .loop import run_turn  # 一次提问的完整循环
+from .mcp import connect_mcp  # 外部工具连接与资源释放
+from .loop import DEFAULT_SYSTEM, run_turn  # 一次提问的完整循环
 from .session import open_session  # 使用 JSONL 作为历史来源
 from .registry import Registry, serial_approval  # 审批决定逐项获取
 from .plugins import PluginContainer, builtin_plugins  # 内置工具由插件统一注册
@@ -45,14 +46,16 @@ async def main():  # 模块命令行入口
         parser.error("--tool 需要同时指定问题")  # 避免污染多轮对话
     if args.repl and question:  # 交互模式从终端读取问题
         parser.error("--repl 不能同时指定单次问题")  # 避免忽略位置参数
-    async with httpx.AsyncClient(timeout=90) as http:  # 在退出时释放连接
-        model = Model(http, Config.load())  # 连接用户指定的模型
+    config = Config.load()  # 启动服务前先检查模型配置
+    async with httpx.AsyncClient(timeout=90) as http, connect_mcp() as (plugins, notes):  # 统一管理两类连接
+        model = Model(http, config)  # 复用连接池
+        system = "\n".join(filter(None, [DEFAULT_SYSTEM, notes]))  # 将外部工具说明加入系统提示
         approvals = ApprovalChannel()  # 协议入口与工具表共享审批通道
         registry = Registry(approval=serial_approval(approvals.ask if args.stdio else approve))  # 分别适配两种输入
-        container = PluginContainer(builtin_plugins, registry)  # 建立插件容器
+        container = PluginContainer([*builtin_plugins, *plugins], registry)  # 建立插件容器
         container.start()  # 按依赖顺序注册所有工具
         if args.stdio:  # 服务模式不启动交互循环
-            return await serve_stdio(model, registry, approvals, stdin_lines(), send_json)  # 只输出协议帧
+            return await serve_stdio(model, registry, approvals, stdin_lines(), send_json, system=system)  # 只输出协议帧
         session = open_session(os.getenv("SESSION_ID"))  # 省略编号时创建新会话
         print("[session]", session.id, file=sys.stderr)  # 显示可恢复编号
         print("[plugins]", ", ".join(container.names), file=sys.stderr)  # 展示启动顺序
@@ -62,7 +65,7 @@ async def main():  # 模块命令行入口
             if not question:  # 单次问答保持纯文本输出
                 print("助手 > ", end="", flush=True)  # 交互时显示角色
             await run_turn(  # 模型自主决定是否继续调用工具
-                model, session, text, registry, required_tool=args.tool,  # 指定工具只用于首个有效请求
+                model, session, text, registry, system=system, required_tool=args.tool,  # 指定工具只用于首个有效请求
                 write=lambda part: print(part, end="", flush=True), reasoning=sys.stderr.write,  # 正文与附加信息分开
                 log=lambda line: print(line, file=sys.stderr),  # 调试日志不混入回答
             )  # 本轮对话结束
