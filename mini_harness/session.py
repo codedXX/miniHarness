@@ -50,6 +50,8 @@ def events_to_messages(events):  # 将事件流重放为模型协议消息
                 out.append(answer)  # 恢复模型决策
             case "tool_result":  # 工具输出紧随声明
                 out.append({"role": "tool", "tool_call_id": event["toolCallId"], "content": event["output"]})  # 按编号配对
+            case "compacted":  # 压缩只替换已总结的消息前缀
+                out[:event["shadowedMessages"]] = [{"role": "user", "content": event["content"]}]  # 新提问仍保留原文
             case "turn_cancelled":  # 显式取消或启动恢复
                 del out[event.get("keep", start):]  # 只撤销本轮
     return out  # 诊断事件不进入模型上下文

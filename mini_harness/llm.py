@@ -55,8 +55,8 @@ def assistant_message(message, finish, required_tool):  # 两种模式统一检�
     if required_tool and (len(calls) != 1 or calls[0]["function"]["name"] != required_tool):  # 必须恰好一次同名调用
         raise RuntimeError(f"模型未按要求调用指定工具 {required_tool}")  # 避免误报成功
     text = message.get("content")  # 允许发起工具调用时正文为空
-    if text is not None and not isinstance(text, str) or not calls and not (text or "").strip():  # 拒绝空答案
-        raise RuntimeError("模型没有返回有效正文或工具调用")  # 不记录无效回复
+    if text is not None and not isinstance(text, str):  # 协议只允许文本或空值
+        raise RuntimeError("模型正文格式无效")  # 不记录非文本内容
     result = {"role": "assistant", "content": text}  # 不向历史写入额外字段
     if calls:  # 工具声明须与后续结果配对
         result["tool_calls"] = calls  # 保留模型原始编号

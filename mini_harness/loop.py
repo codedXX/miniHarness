@@ -2,12 +2,14 @@ import asyncio  # 并发执行同一轮的工具
 
 import httpx  # 区分连接中断和协议错误
 
+from .compact import compact_history  # 对已经结束的历史执行摘要
 from .session import append_event, read_messages  # 从会话读取历史并追加结果
 
 DEFAULT_SYSTEM = "You are a helpful assistant."  # 原文默认角色
 
 
 async def run_turn(model, session, text, registry, **options):  # 一次用户输入作为提交单位
+    await compact_history(model, session)  # 先处理旧消息，再记录本次提问
     append_event(session, "user_message", content=text)  # 记录本轮提问
     try:  # 成功时保留完整问答
         return await run_agent_loop(model, session, registry, **options)  # 交给核心循环
@@ -47,6 +49,8 @@ async def run_agent_loop(  # 每轮根据模型的响应决定下一步
             continue  # 用同样的历史和首轮约束再次请求
         required_tool = None  # 有效响应后恢复自动选择
         calls = answer.get("tool_calls", [])  # 一批工具共享同一轮模型决策
+        if not calls and not (answer.get("content") or "").strip():  # 摘要可为空，普通问答需要有效结果
+            raise RuntimeError("模型没有返回正文或工具调用")  # 回滚无效回复
         append_event(session, "assistant_message", content=answer["content"], toolCalls=calls)  # 记录调用声明
         if not calls:  # 无工具则交付最终文本
             return answer["content"]  # 返回本轮回答
